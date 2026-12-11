@@ -28,7 +28,7 @@ final class OverlayWindowController: NSObject, NSWindowDelegate {
             .environment(conversionStore)
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 608, height: 428),
+            contentRect: NSRect(x: 0, y: 0, width: 448, height: 728),
             styleMask: [.nonactivatingPanel, .titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -48,12 +48,12 @@ final class OverlayWindowController: NSObject, NSWindowDelegate {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.minSize = NSSize(width: 388, height: 288)
+        panel.minSize = NSSize(width: 368, height: 448)
         // Comes back where it was left; centred only the first time.
-        if !panel.setFrameUsingName("ListrReadingOverlay.v5") {
+        if !panel.setFrameUsingName("ListrReadingOverlay") {
             panel.center()
         }
-        panel.setFrameAutosaveName("ListrReadingOverlay.v5")
+        panel.setFrameAutosaveName("ListrReadingOverlay")
         panel.standardWindowButton(.closeButton)?.isHidden = true // card has its own close
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true

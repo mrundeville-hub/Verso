@@ -16,7 +16,7 @@ struct PlaybackOverlayView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 18)
         }
-        .frame(minWidth: 340, idealWidth: 560, maxWidth: 760, minHeight: 240, idealHeight: 380)
+        .frame(minWidth: 320, idealWidth: 400, maxWidth: 560, minHeight: 400, idealHeight: 680)
         .background(ListrTheme.ground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(ListrTheme.rule, lineWidth: 1))
         .shadow(color: .black.opacity(0.22), radius: 24, y: 12)
@@ -55,7 +55,9 @@ struct PlaybackOverlayView: View {
                 .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            PagedReader(fontSize: 22, margin: 24, alignment: .leading)
+            PagedReader(fontSize: 22, margin: 0, alignment: .leading)
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
         }
     }
 
