@@ -183,38 +183,72 @@ extension TimeInterval {
 }
 
 /// The page every screen sits on: notes on the left, the main column, a 1 px rule and a
-/// 290 pt sidebar. The notes go first when the window narrows, then the sidebar.
+/// 290 pt sidebar. Either side column can be hidden ([hide notes] / [hide sidebar] at the top,
+/// or View ▸ ⌃⌘S / ⌥⌘S); they also step aside on their own when the window narrows.
 struct BracketPage<Notes: View, Main: View, Side: View>: View {
     @ViewBuilder var notes: Notes
     @ViewBuilder var main: Main
     @ViewBuilder var side: Side
 
+    @AppStorage(PageColumns.notesKey) private var showsNotes = true
+    @AppStorage(PageColumns.sidebarKey) private var showsSidebar = true
+
     var body: some View {
         GeometryReader { geo in
+            let notesFit = geo.size.width >= 1180
+            let sidebarFits = geo.size.width >= 860
             HStack(alignment: .top, spacing: 0) {
-                if geo.size.width >= 1180 {
+                if showsNotes && notesFit {
                     notes
                         .frame(width: 300, alignment: .topLeading)
                         .padding(.trailing, 60)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 main
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.trailing, 28)
-                if geo.size.width >= 860 {
+                if showsSidebar && sidebarFits {
                     HairlineRule(axis: .vertical)
                         .ignoresSafeArea()
                     side
                         .frame(width: 290, alignment: .topLeading)
                         .padding(.leading, 18)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 28)
             .padding(.top, 20)
             .padding(.bottom, 28)
+            .overlay(alignment: .top) {
+                // On the title bar's line, right of the window buttons.
+                HStack {
+                    if notesFit {
+                        Button(showsNotes ? "hide notes" : "show notes") { showsNotes.toggle() }
+                            .help("Show or hide the notes column  ⌃⌘S")
+                    }
+                    Spacer()
+                    if sidebarFits {
+                        Button(showsSidebar ? "hide sidebar" : "show sidebar") { showsSidebar.toggle() }
+                            .help("Show or hide the sidebar  ⌥⌘S")
+                    }
+                }
+                .buttonStyle(BracketButtonStyle(size: 11))
+                .padding(.leading, 92)
+                .padding(.trailing, 28)
+                .padding(.top, 8)
+                .ignoresSafeArea()
+            }
+            .animation(.smooth(duration: 0.25), value: showsNotes)
+            .animation(.smooth(duration: 0.25), value: showsSidebar)
         }
         .background(ListrTheme.ground.ignoresSafeArea())
-        .toolbar(.hidden, for: .windowToolbar)
     }
+}
+
+/// Which side columns are shown, shared by every screen and the View menu.
+enum PageColumns {
+    static let notesKey = "page.showsNotes"
+    static let sidebarKey = "page.showsSidebar"
 }
 
 /// `[library]  [reading]  [voicing]  …` across the top of the main column.

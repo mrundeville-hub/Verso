@@ -8,6 +8,8 @@ struct ListrDesktopApp: App {
     @State private var overlayStore = OverlayStore()
     @State private var statsStore = ListeningStatsStore()
     @State private var overlayWindowController = OverlayWindowController()
+    @AppStorage(PageColumns.notesKey) private var showsNotes = true
+    @AppStorage(PageColumns.sidebarKey) private var showsSidebar = true
 
     var body: some Scene {
         WindowGroup("Verso", id: "main") {
@@ -43,6 +45,8 @@ struct ListrDesktopApp: App {
                     }
                 }
         }
+        // The title bar disappears into the page; the window buttons stay.
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1320, height: 880)
         .defaultPosition(.center)
@@ -53,6 +57,12 @@ struct ListrDesktopApp: App {
                 .fixedSize(horizontal: false, vertical: true) // window hugs the form
         }
         .commands {
+            CommandGroup(after: .sidebar) {
+                Button(showsNotes ? "Hide Notes" : "Show Notes") { showsNotes.toggle() }
+                    .keyboardShortcut("s", modifiers: [.control, .command])
+                Button(showsSidebar ? "Hide Sidebar" : "Show Sidebar") { showsSidebar.toggle() }
+                    .keyboardShortcut("s", modifiers: [.option, .command])
+            }
             CommandMenu("Reading Overlay") {
                 Button(overlayStore.isPresented ? "Hide Overlay" : "Show Overlay") {
                     overlayStore.toggle()
