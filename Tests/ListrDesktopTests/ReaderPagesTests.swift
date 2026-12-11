@@ -16,3 +16,23 @@ struct ReaderPagesTests {
         #expect(joined.filter { !$0.isWhitespace } == text.filter { !$0.isWhitespace })
     }
 }
+
+@Suite("Reader sentences")
+struct ReaderSentencesTests {
+    @Test("finds the whole sentence around a word, Russian punctuation included")
+    func findsSentence() {
+        let text = "Все счастливые семьи похожи друг на друга. Всё смешалось в доме Облонских! Жена узнала…" as NSString
+        let word = text.range(of: "доме").location
+        let sentence = text.substring(with: ReaderSentences.range(containing: word, in: text))
+        #expect(sentence == "Всё смешалось в доме Облонских!")
+    }
+}
+
+@Suite("Voice names")
+struct VoiceNameTests {
+    @Test("Piper file names read as the speaker's name")
+    func speakerName() {
+        #expect(ConversionStore.speakerName("ru_RU-irina-medium") == "Irina")
+        #expect(ConversionStore.speakerName("custom") == "custom")
+    }
+}

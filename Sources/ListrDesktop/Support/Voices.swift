@@ -1,0 +1,143 @@
+import Foundation
+
+// Every voice Listr can read with, in one list: the Piper voices found on disk, the ready-made
+// command presets, the macOS voice and a custom command. Settings and the voicing screen both
+// pick from it.
+enum VoiceChoice: Hashable {
+    case piper(String)  // model path
+    case preset(String) // preset id
+    case system
+    case custom
+}
+
+struct VoiceOption: Identifiable, Hashable {
+    let choice: VoiceChoice
+    let name: String
+    /// The group it is listed under, e.g. "Silero v5 — offline, best Russian".
+    let family: String
+
+    var id: VoiceChoice { choice }
+}
+
+extension ConversionStore {
+    var voiceOptions: [VoiceOption] {
+        installedPiperVoices.map { VoiceOption(choice: .piper($0.id), name: Self.speakerName($0.name), family: "Piper — offline, fast") }
+            + CommandPreset.groups.flatMap { group in
+                group.presets.map { VoiceOption(choice: .preset($0.id), name: $0.name, family: group.title) }
+            }
+            + [
+                VoiceOption(choice: .system, name: "macOS voice", family: "Other"),
+                VoiceOption(choice: .custom, name: "Custom command", family: "Other")
+            ]
+    }
+
+    /// "ru_RU-irina-medium" → "Irina": Piper names its files language-speaker-quality.
+    static func speakerName(_ fileName: String) -> String {
+        let parts = fileName.split(separator: "-")
+        return parts.count >= 3 ? parts[1].capitalized : fileName
+    }
+
+    var voiceChoice: VoiceChoice {
+        switch selectedEngine {
+        case .piper:
+            return .piper(piperModelPath)
+        case .system:
+            return .system
+        case .custom:
+            let preset = CommandPreset.all.first { $0.command == customCommand }
+            return preset.map { .preset($0.id) } ?? .custom
+        }
+    }
+
+    func select(_ choice: VoiceChoice) {
+        switch choice {
+        case .piper(let path):
+            if let voice = installedPiperVoices.first(where: { $0.id == path }) {
+                selectPiperVoice(voice)
+            }
+            selectedEngine = .piper
+        case .preset(let id):
+            guard let preset = CommandPreset.all.first(where: { $0.id == id }) else { return }
+            customCommand = preset.command
+            customOutputExtension = preset.fileExtension
+            selectedEngine = .custom
+        case .system:
+            selectedEngine = .system
+        case .custom:
+            // Start from a blank command unless one is already being edited.
+            if CommandPreset.all.contains(where: { $0.command == customCommand }) {
+                customCommand = ""
+            }
+            selectedEngine = .custom
+        }
+    }
+
+    var isSelectedEngineReady: Bool {
+        switch selectedEngine {
+        case .system: true
+        case .piper: isPiperReady
+        case .custom: isCustomCommandReady
+        }
+    }
+}
+
+// Ready-made command lines for the engines worth reaching for on Russian text.
+struct CommandPreset: Identifiable {
+    let id: String
+    let name: String
+    let command: String
+    let fileExtension: String
+
+    struct Group {
+        let title: String
+        let presets: [CommandPreset]
+    }
+
+    /// Models that run from the project's own tool folder; offered only when installed there.
+    private static func local(venv: String, script: String, voices: [(id: String, name: String)]) -> [CommandPreset] {
+        let root = ConversionStore.defaultProjectRoot
+        let python = root.appendingPathComponent(".tools/\(venv)/bin/python").path
+        let script = root.appendingPathComponent("script/\(script)").path
+        guard FileManager.default.isExecutableFile(atPath: python), FileManager.default.fileExists(atPath: script) else {
+            return []
+        }
+        return voices.map { voice in
+            CommandPreset(
+                id: "\(venv)-\(voice.id)",
+                name: voice.name,
+                command: "'\(python)' '\(script)' {text_file} {output} \(voice.id)",
+                fileExtension: "wav"
+            )
+        }
+    }
+
+    private static func edge(_ voice: String, _ name: String) -> CommandPreset {
+        CommandPreset(
+            id: "edge-\(voice)",
+            name: name,
+            command: "edge-tts --voice \(voice) --file {text_file} --write-media {output}",
+            fileExtension: "mp3"
+        )
+    }
+
+    static let groups: [Group] = [
+        Group(
+            title: "Silero v5 — offline, best Russian",
+            presets: local(venv: "silero-venv", script: "silero_tts.py", voices: [
+                ("xenia", "Xenia"), ("baya", "Baya"), ("kseniya", "Kseniya"), ("eugene", "Eugene"), ("aidar", "Aidar")
+            ])
+        ),
+        Group(
+            title: "Qwen3-TTS — offline, most natural, slow",
+            presets: local(venv: "mlx-venv", script: "qwen_tts.py", voices: [
+                ("serena", "Serena"), ("vivian", "Vivian"), ("ryan", "Ryan"), ("aiden", "Aiden")
+            ])
+        ),
+        Group(
+            title: "edge-tts — online",
+            presets: [edge("ru-RU-SvetlanaNeural", "Svetlana"), edge("ru-RU-DmitryNeural", "Dmitry")]
+        )
+    ].filter { !$0.presets.isEmpty }
+
+    static let all: [CommandPreset] = groups.flatMap(\.presets)
+}

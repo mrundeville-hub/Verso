@@ -9,11 +9,13 @@ struct PagedReader: View {
 
     let fontSize: CGFloat
     var margin: CGFloat = 48
+    /// Where the measure sits when the view is wider than it: centered, or against the leading edge.
+    var alignment: HorizontalAlignment = .center
 
     @State private var pages: [NSRange] = []
 
     private var font: NSFont { .listrReading(size: fontSize) }
-    private var lineSpacing: CGFloat { (fontSize * 0.5).rounded() } // ~1.6 line height, as book apps use
+    private var lineSpacing: CGFloat { (fontSize * 0.24).rounded() } // ~1.24 line height, set tight like the display type
 
     var body: some View {
         GeometryReader { geo in
@@ -34,13 +36,13 @@ struct PagedReader: View {
                     .transition(.opacity)
 
                 Text(pages.count > 1 ? "Page \(index + 1) of \(pages.count)" : " ")
-                    .font(.caption)
+                    .font(.listr(11))
                     .monospacedDigit()
-                    .foregroundStyle(.tertiary)
-                    .frame(height: Self.footerHeight)
+                    .foregroundStyle(ListrTheme.secondary)
+                    .frame(width: width, height: Self.footerHeight, alignment: .leading)
             }
             .padding(.top, margin)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
             .animation(.easeInOut(duration: 0.35), value: index)
             .task(id: PageLayout(chapter: playbackStore.currentChapterID, width: width, height: height)) {
                 // Re-paginate once a resize settles, not on every frame of it.
@@ -104,10 +106,9 @@ enum ReaderPages {
 }
 
 extension NSFont {
-    /// New York, the serif Apple's own reading apps set long text in.
+    /// Helvetica Neue, the one face of the brackets language.
     static func listrReading(size: CGFloat) -> NSFont {
-        let base = NSFont.systemFont(ofSize: size)
-        return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+        NSFont(name: "HelveticaNeue", size: size) ?? .systemFont(ofSize: size)
     }
 
     func listrLineHeight(_ lineSpacing: CGFloat) -> CGFloat {
@@ -116,31 +117,71 @@ extension NSFont {
 }
 
 extension PlaybackStore {
-    /// One page of the chapter, karaoke style: what was read is solid, what is coming is faded,
-    /// and the spoken word gets a soft wash (no weight change, so the text never reflows).
-    /// Every word links to its own moment in the audio. `nil` shows the start of the chapter.
+    /// One page of the chapter: what was heard fades to the faint grey, what is coming stays
+    /// mid grey, and the sentence being spoken is black inside square brackets. Every word
+    /// links to its own moment in the audio. `nil` shows the start of the chapter.
     func highlightedPage(_ page: NSRange?, font: NSFont) -> AttributedString {
         let source = currentText as NSString
         let page = page ?? NSRange(location: 0, length: min(source.length, 1200))
-        let word = currentWord.map { NSRange(location: $0.location, length: $0.length) }
-
-        var text = AttributedString(source.substring(with: page))
-        text.font = Font(font as CTFont)
-        text.foregroundColor = ListrTheme.ink.opacity(word == nil ? 0.6 : 0.4)
-
-        if let word {
-            let read = NSRange(location: 0, length: min(max(word.location - page.location, 0), page.length))
-            if let range = Range(read, in: text) { text[range].foregroundColor = ListrTheme.ink }
-            if let range = Range(NSRange(location: word.location - page.location, length: word.length), in: text) {
-                text[range].foregroundColor = ListrTheme.ink
-                text[range].backgroundColor = ListrTheme.highlight.opacity(0.7)
-            }
+        guard let word = currentWord else {
+            return segment(page, of: source, font: font, color: ListrTheme.upcoming)
         }
 
-        for word in words(in: page) {
-            guard let range = Range(NSRange(location: word.location - page.location, length: word.length), in: text) else { continue }
-            text[range].link = URL(string: "listr-seek:\(word.start)")
+        let sentence = NSIntersectionRange(ReaderSentences.range(containing: word.location, in: source), page)
+        guard sentence.length > 0 else {
+            let isHeard = word.location >= NSMaxRange(page)
+            return segment(page, of: source, font: font, color: isHeard ? ListrTheme.faint : ListrTheme.upcoming)
+        }
+
+        func bracket(_ mark: String) -> AttributedString {
+            var text = AttributedString(mark)
+            text.font = Font(font as CTFont)
+            text.foregroundColor = ListrTheme.text
+            return text
+        }
+
+        let heard = NSRange(location: page.location, length: sentence.location - page.location)
+        let coming = NSRange(location: NSMaxRange(sentence), length: NSMaxRange(page) - NSMaxRange(sentence))
+        return segment(heard, of: source, font: font, color: ListrTheme.faint)
+            + bracket("[")
+            + segment(sentence, of: source, font: font, color: ListrTheme.text)
+            + bracket("]")
+            + segment(coming, of: source, font: font, color: ListrTheme.upcoming)
+    }
+
+    private func segment(_ range: NSRange, of source: NSString, font: NSFont, color: Color) -> AttributedString {
+        guard range.length > 0 else { return AttributedString() }
+        var text = AttributedString(source.substring(with: range))
+        text.font = Font(font as CTFont)
+        text.foregroundColor = color
+        for word in words(in: range) {
+            let length = min(word.length, NSMaxRange(range) - word.location)
+            guard let span = Range(NSRange(location: word.location - range.location, length: length), in: text) else { continue }
+            text[span].link = URL(string: "listr-seek:\(word.start)")
         }
         return text
+    }
+}
+
+enum ReaderSentences {
+    /// The sentence (no trailing spaces) that holds `location`, found by the system's
+    /// locale-aware sentence breaker. Only a window around `location` is scanned, so this is
+    /// cheap enough for every 10 Hz tick.
+    static func range(containing location: Int, in text: NSString) -> NSRange {
+        let start = max(0, location - 2000)
+        let window = NSRange(location: start, length: min(text.length, location + 2000) - start)
+        var found = NSRange(location: location, length: 0)
+        text.enumerateSubstrings(in: window, options: [.bySentences, .substringNotRequired]) { _, range, _, stop in
+            if location >= range.location, location < NSMaxRange(range) {
+                found = range
+                stop.pointee = true
+            }
+        }
+        // The sentence breaker keeps the spaces after the full stop; the closing bracket must not.
+        while found.length > 0, let scalar = UnicodeScalar(text.character(at: NSMaxRange(found) - 1)),
+              CharacterSet.whitespacesAndNewlines.contains(scalar) {
+            found.length -= 1
+        }
+        return found
     }
 }

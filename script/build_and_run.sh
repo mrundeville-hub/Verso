@@ -2,7 +2,8 @@
 set -euo pipefail
 
 MODE="${1:-run}"
-APP_NAME="ListrDesktop"
+APP_NAME="ListrDesktop"   # executable and process name; kept so data and defaults stay put
+DISPLAY_NAME="Verso"      # what Finder, the Dock and the menu bar show
 BUNDLE_ID="dev.listr.desktop"
 MIN_SYSTEM_VERSION="15.0"
 APP_VERSION="1.0.0"
@@ -10,7 +11,7 @@ BUILD_NUMBER="1"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
-APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
+APP_BUNDLE="$DIST_DIR/$DISPLAY_NAME.app"
 APP_CONTENTS="$APP_BUNDLE/Contents"
 APP_MACOS="$APP_CONTENTS/MacOS"
 APP_RESOURCES="$APP_CONTENTS/Resources"
@@ -44,7 +45,9 @@ cat >"$INFO_PLIST" <<PLIST
   <key>CFBundleIdentifier</key>
   <string>$BUNDLE_ID</string>
   <key>CFBundleName</key>
-  <string>$APP_NAME</string>
+  <string>$DISPLAY_NAME</string>
+  <key>CFBundleDisplayName</key>
+  <string>$DISPLAY_NAME</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundlePackageType</key>
@@ -104,7 +107,7 @@ case "$MODE" in
     ;;
   --dmg|dmg)
     # ponytail: bare hdiutil, no fancy DMG layout
-    hdiutil create -volname "$APP_NAME" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DIST_DIR/$APP_NAME.dmg"
+    hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DIST_DIR/$DISPLAY_NAME.dmg"
     ;;
   --notarize|notarize)
     # Requires a Developer ID build and a stored keychain profile:
@@ -112,8 +115,8 @@ case "$MODE" in
     #     --apple-id <id> --team-id <team> --password <app-specific-password>
     : "${LISTR_CODESIGN_IDENTITY:?set LISTR_CODESIGN_IDENTITY to a Developer ID identity and re-run the build first}"
     NOTARY_PROFILE="${LISTR_NOTARY_PROFILE:-listr-notary}"
-    DMG="$DIST_DIR/$APP_NAME.dmg"
-    hdiutil create -volname "$APP_NAME" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DMG"
+    DMG="$DIST_DIR/$DISPLAY_NAME.dmg"
+    hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DMG"
     xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
     xcrun stapler staple "$DMG"
     spctl --assess --type open --context context:primary-signature -v "$DMG"

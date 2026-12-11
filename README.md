@@ -1,4 +1,4 @@
-# ListrDesktop
+# Verso
 
 Native macOS app that turns books into local narrated audio.
 

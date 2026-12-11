@@ -28,12 +28,12 @@ final class OverlayWindowController: NSObject, NSWindowDelegate {
             .environment(conversionStore)
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 448, height: 768),
+            contentRect: NSRect(x: 0, y: 0, width: 608, height: 428),
             styleMask: [.nonactivatingPanel, .titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        panel.title = "Listr Reading Overlay"
+        panel.title = "Verso Reading Overlay"
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false // card draws its own soft shadow
@@ -48,12 +48,12 @@ final class OverlayWindowController: NSObject, NSWindowDelegate {
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.minSize = NSSize(width: 368, height: 448)
+        panel.minSize = NSSize(width: 388, height: 288)
         // Comes back where it was left; centred only the first time.
-        if !panel.setFrameUsingName("ListrReadingOverlay") {
+        if !panel.setFrameUsingName("ListrReadingOverlay.v5") {
             panel.center()
         }
-        panel.setFrameAutosaveName("ListrReadingOverlay")
+        panel.setFrameAutosaveName("ListrReadingOverlay.v5")
         panel.standardWindowButton(.closeButton)?.isHidden = true // card has its own close
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true

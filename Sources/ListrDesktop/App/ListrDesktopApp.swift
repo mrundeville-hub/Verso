@@ -10,7 +10,7 @@ struct ListrDesktopApp: App {
     @State private var overlayWindowController = OverlayWindowController()
 
     var body: some Scene {
-        WindowGroup("Listr", id: "main") {
+        WindowGroup("Verso", id: "main") {
             ContentView()
                 .environment(libraryStore)
                 .environment(conversionStore)
@@ -46,10 +46,6 @@ struct ListrDesktopApp: App {
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1320, height: 880)
         .defaultPosition(.center)
-        .commands {
-            SidebarCommands()
-            InspectorCommands()
-        }
         Settings {
             SettingsView()
                 .environment(conversionStore)

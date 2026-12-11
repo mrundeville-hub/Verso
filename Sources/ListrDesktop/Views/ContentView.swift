@@ -1,7 +1,6 @@
 import SwiftUI
 
-// One window, Mac-style: the sidebar (library and the books in progress), the library or one
-// open book in the detail column, and the player floating over the bottom of it.
+// One window: the library, or one open book filling it. Each screen carries its own player.
 struct ContentView: View {
     @Environment(LibraryStore.self) private var libraryStore
     @Environment(PlaybackStore.self) private var playbackStore
@@ -9,6 +8,7 @@ struct ContentView: View {
     // Remembered across launches: the app reopens on the book you were listening to.
     @AppStorage("library.openBookID") private var openBookIDString = ""
     @State private var bookPendingRemoval: Book?
+    @State private var showsVoicing = false
 
     private var openBookID: Book.ID? {
         get { UUID(uuidString: openBookIDString) }
@@ -20,25 +20,31 @@ struct ContentView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            LibrarySidebar(selection: sidebarSelection, onRemove: { bookPendingRemoval = $0 })
-                .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 320)
-        } detail: {
-            Group {
-                if let book = openBook {
-                    BookView(book: book, onBack: { openBookID = nil }, onRemove: { bookPendingRemoval = book })
-                } else {
-                    LibraryView(
-                        onOpen: open,
-                        onImport: { isImporterPresented = true },
-                        onRemove: { bookPendingRemoval = $0 }
-                    )
-                    .listrPlayerBar(playerBook) { if let playerBook { open(playerBook) } }
-                    .animation(.smooth(duration: 0.3), value: playerBook?.id)
-                }
+        Group {
+            if showsVoicing {
+                VoicingView(
+                    onLibrary: { showsVoicing = false; openBookID = nil },
+                    onReading: readingBook.map { book in { open(book) } },
+                    onImport: { isImporterPresented = true }
+                )
+            } else if let book = openBook {
+                BookView(
+                    book: book,
+                    onBack: { openBookID = nil },
+                    onRemove: { bookPendingRemoval = book },
+                    onVoicing: { showsVoicing = true }
+                )
+            } else {
+                LibraryView(
+                    onOpen: open,
+                    onImport: { isImporterPresented = true },
+                    onRemove: { bookPendingRemoval = $0 },
+                    onVoicing: { showsVoicing = true }
+                )
             }
-            .animation(.smooth(duration: 0.25), value: openBookIDString)
         }
+        .animation(.smooth(duration: 0.25), value: openBookIDString)
+        .animation(.smooth(duration: 0.25), value: showsVoicing)
         .background(PlaybackPositionSaver())
         .dropDestination(for: URL.self) { urls, _ in
             let books = urls.filter { BookFormat.detect(from: $0) != nil }
@@ -127,30 +133,15 @@ struct ContentView: View {
         }
     }
 
-    private var sidebarSelection: Binding<SidebarItem?> {
-        Binding(
-            get: { openBookID.map(SidebarItem.book) ?? .library },
-            set: { item in
-                if case .book(let id)? = item {
-                    libraryStore.selectedBookID = id
-                    openBookID = id
-                } else {
-                    openBookID = nil
-                }
-            }
-        )
-    }
-
-    /// The book in the player bar on the library screen: what is loaded, else the one
-    /// listened to last, so carrying on is one click away.
-    private var playerBook: Book? {
-        libraryStore.books.first { $0.id == playbackStore.currentBookID }
-            ?? libraryStore.startedBooks.first { $0.resumeChapter != nil }
-    }
-
     private func open(_ book: Book) {
         libraryStore.selectedBookID = book.id // convert / regenerate act on the selected book
         openBookID = book.id
+        showsVoicing = false
+    }
+
+    /// Where [reading] leads from the voicing screen: the open book, else the one in the player.
+    private var readingBook: Book? {
+        openBook ?? libraryStore.books.first { $0.id == playbackStore.currentBookID }
     }
 
     // One freshly imported book opens straight away: the next step is always "convert it".
@@ -171,6 +162,7 @@ struct ContentView: View {
             }
             if urls.count == 1, failures.isEmpty {
                 openBookID = libraryStore.selectedBookID
+                showsVoicing = false
             }
             if !failures.isEmpty {
                 libraryStore.importError = failures.joined(separator: "\n")

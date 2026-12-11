@@ -46,6 +46,6 @@ struct TimingAndStatsTests {
         #expect(stats.secondsThisYear(today) == 1920)
         #expect(stats.streak(endingOn: today) == 2)
         #expect(stats.streak(endingOn: day(1)) == 2) // nothing yet "today" keeps yesterday's streak
-        #expect(ListeningSummary.duration(3725) == "1h 2m")
+        #expect(TimeInterval(3725).listrSpoken == "1 h 02 min")
     }
 }

@@ -43,7 +43,7 @@ struct LibraryPersistenceService: Sendable {
         let foundVersion: Int
 
         var errorDescription: String? {
-            "This library was saved by a newer version of ListrDesktop (schema \(foundVersion)). Update the app to open it."
+            "This library was saved by a newer version of Verso (schema \(foundVersion)). Update the app to open it."
         }
     }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 
-// Floating player: the text and the transport in a small always-on-top card.
+// The floating window: the page being read, like subtitles for the book, with the transport as
+// bracketed words above it and a thin track below. Stays on top of other apps.
 struct PlaybackOverlayView: View {
     @Environment(ConversionStore.self) private var conversionStore
     @Environment(LibraryStore.self) private var libraryStore
@@ -8,77 +9,80 @@ struct PlaybackOverlayView: View {
     @Environment(PlaybackStore.self) private var playbackStore
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             header
             reader
-            player
+            OverlayTrack()
+                .padding(.horizontal, 24)
+                .padding(.bottom, 18)
         }
-        .frame(minWidth: 320, idealWidth: 400, maxWidth: 520, minHeight: 400, idealHeight: 640)
-        .background(ListrTheme.paper, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .shadow(color: .black.opacity(0.18), radius: 28, y: 14)
+        .frame(minWidth: 340, idealWidth: 560, maxWidth: 760, minHeight: 240, idealHeight: 380)
+        .background(ListrTheme.ground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(ListrTheme.rule, lineWidth: 1))
+        .shadow(color: .black.opacity(0.22), radius: 24, y: 12)
         .padding(24) // room for the soft shadow inside the transparent panel
     }
 
     private var header: some View {
-        @Bindable var conversionStore = conversionStore
-
-        return ZStack {
-            Text(playbackStore.currentTitle.isEmpty ? "Nothing playing" : playbackStore.currentTitle)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(ListrTheme.ink)
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text(title)
+                .font(.listr(11))
+                .foregroundStyle(ListrTheme.secondary)
                 .lineLimit(1)
-                .padding(.horizontal, 96)
-                .allowsHitTesting(false)
-
-            HStack {
-                Button {
-                    overlayStore.isPresented = false
-                } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(ListrIconButtonStyle(size: 28))
+            Spacer(minLength: 8)
+            Button("−15") { playbackStore.skip(seconds: -15) }
+                .disabled(!playbackStore.hasLoadedChapter)
+            Button(playbackStore.isPlaying ? "pause" : "play") { playbackStore.togglePlayPause() }
+                .buttonStyle(BracketButtonStyle(isCurrent: true))
+                .disabled(!playbackStore.hasLoadedChapter)
+            Button("+15") { playbackStore.skip(seconds: 15) }
+                .disabled(!playbackStore.hasLoadedChapter)
+            Button("close") { overlayStore.isPresented = false }
                 .help("Close and return to the main window")
-
-                Spacer()
-
-                ListrSleepMenu()
-                ListrSpeedMenu(speed: $conversionStore.speed) { playbackStore.applySpeed($0) }
-            }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 14)
-        .padding(.bottom, 6)
-        .background(WindowDragHandle()) // grab the header to move the player
+        .buttonStyle(BracketButtonStyle())
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 10)
+        .background(WindowDragHandle()) // grab the header to move the window
     }
 
     @ViewBuilder private var reader: some View {
         if playbackStore.currentText.isEmpty {
-            Text("Close this window, open a book and press play. The text follows the voice here.")
-                .font(.system(size: 15))
-                .foregroundStyle(ListrTheme.mutedLabel)
-                .padding(.horizontal, 28)
+            Text("Open a book and press [play]. The text follows the voice here.")
+                .font(.listr(18))
+                .foregroundStyle(ListrTheme.secondary)
+                .padding(.horizontal, 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            PagedReader(fontSize: 18, margin: 28)
+            PagedReader(fontSize: 22, margin: 24, alignment: .leading)
         }
     }
 
-    private var player: some View {
-        VStack(spacing: 10) {
-            PlayerProgress(isLoaded: playbackStore.hasLoadedChapter)
-
-            if let currentBook {
-                PlayerTransport(book: currentBook, playSize: 44)
-            }
+    private var title: String {
+        guard let book = libraryStore.books.first(where: { $0.id == playbackStore.currentBookID }) else {
+            return "Nothing playing"
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 8)
-        .padding(.bottom, 18)
+        return "\(book.title) · \(playbackStore.currentTitle)"
     }
+}
 
+// Track and time. Its own view so the 10 Hz clock redraws only this row.
+private struct OverlayTrack: View {
+    @Environment(PlaybackStore.self) private var playbackStore
 
-    private var currentBook: Book? {
-        libraryStore.books.first { $0.id == playbackStore.currentBookID }
+    var body: some View {
+        HStack(spacing: 14) {
+            LineSlider(
+                value: Binding(get: { playbackStore.progress }, set: { playbackStore.seek(to: $0) }),
+                showsKnob: playbackStore.hasLoadedChapter
+            )
+            .disabled(!playbackStore.hasLoadedChapter)
+            Text("\(playbackStore.elapsed.listrTimecode) / \(playbackStore.duration.listrTimecode)")
+                .font(.listr(11))
+                .monospacedDigit()
+                .foregroundStyle(ListrTheme.secondary)
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 import SwiftUI
 
-// One open book: the text being read in the middle, chapters in the inspector on the right.
+// One open book, in the brackets language: notes and contents on the left, the page being read
+// in the middle with the transport as words under it, and on the right where you are in the
+// book (a dot per chapter), speed and sleep, and the book itself.
 struct BookView: View {
     @Environment(ConversionStore.self) private var conversionStore
     @Environment(LibraryStore.self) private var libraryStore
@@ -9,323 +11,472 @@ struct BookView: View {
     let book: Book
     let onBack: () -> Void
     let onRemove: () -> Void
+    let onVoicing: () -> Void
 
-    @AppStorage("book.showsChapters") private var showsChapters = true
     @State private var isConfirmingRegenerate = false
 
     var body: some View {
-        reader
-            // Explicit zero minimum: the hero's height grows as its text wraps, and a minimum
-            // size that depends on width sends the split view (with the inspector open) into an
-            // endless constraint loop that AppKit ends with a crash.
-            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-            .listrPlayerBar(book)
-            .animation(.smooth(duration: 0.3), value: isReading)
-            .navigationTitle(book.title)
-            .navigationSubtitle(book.author)
-            .toolbar { toolbar }
-            .inspector(isPresented: $showsChapters) {
-                ChapterList(book: book)
-                    .inspectorColumnWidth(min: 240, ideal: 290, max: 420)
-            }
-            .background { CoverBackdrop(book: book) }
-            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar) // the cover colors run up under it
-            .onExitCommand(perform: onBack)
-            .confirmationDialog(
-                "Regenerate audio for “\(book.title)”?",
-                isPresented: $isConfirmingRegenerate,
-                titleVisibility: .visible
-            ) {
-                Button("Regenerate", role: .destructive) {
-                    if playbackStore.currentBookID == book.id {
-                        playbackStore.unload()
-                    }
-                    libraryStore.regenerateSelectedBook(configuration: conversionStore.activeConfiguration)
+        BracketPage {
+            notes
+        } main: {
+            page
+        } side: {
+            sidebar
+        }
+        .navigationTitle(book.title)
+        .background {
+            // Esc goes back. A hidden button, not .onExitCommand: nothing on this page takes
+            // keyboard focus, and the exit command only reaches a focused view.
+            Button("Back", action: onBack)
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .confirmationDialog(
+            "Regenerate audio for “\(book.title)”?",
+            isPresented: $isConfirmingRegenerate,
+            titleVisibility: .visible
+        ) {
+            Button("Regenerate", role: .destructive) {
+                if playbackStore.currentBookID == book.id {
+                    playbackStore.unload()
                 }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("The current audio is deleted and every chapter is converted again with the voice chosen in Settings.")
+                libraryStore.regenerateSelectedBook(configuration: conversionStore.activeConfiguration)
             }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The current audio is deleted and every chapter is converted again with the voice chosen in Settings.")
+        }
     }
 
-    // MARK: Toolbar
+    // MARK: Left: notes and contents
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            Button(action: onBack) {
-                Label("Library", systemImage: "chevron.backward")
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Verso")
+            Text("\(book.title), \(book.author).\n\(readyCount) of \(book.chapters.count) chapters voiced on this Mac.")
+            Text("Click any word to hear it from there.\n[space] plays and pauses.\n[esc] goes back to the library.")
+                .foregroundStyle(ListrTheme.secondary)
+
+            Spacer(minLength: 24)
+
+            HairlineRule().frame(width: 230)
+            Text("Contents").underline()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(book.chapters) { chapter in
+                        ContentsRow(chapter: chapter, isActive: activeChapterID == chapter.id) { play(chapter) }
+                    }
+                }
             }
-            .keyboardShortcut("[", modifiers: .command)
-            .help("Back to the library")
+            .scrollIndicators(.never)
+            .frame(maxHeight: 240)
         }
+        .font(.listr(14))
+        .foregroundStyle(ListrTheme.text)
+        .padding(.top, 36)
+    }
 
-        ToolbarItem {
+    // MARK: Middle: the page and the transport
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            navigation
+
+            Text(isLoaded ? playbackStore.currentTitle.uppercased() : book.author.uppercased())
+                .font(.listr(11))
+                .foregroundStyle(ListrTheme.secondary)
+                .lineLimit(1)
+                .padding(.top, 34)
+
+            if isReading {
+                PagedReader(fontSize: 32, margin: 0, alignment: .leading)
+                    .padding(.top, 18)
+                    .transition(.opacity)
+            } else {
+                cover
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.top, 18)
+                    .transition(.opacity)
+            }
+
+            BookTransport(book: book, onConvert: convert)
+                .padding(.top, 12)
+        }
+        .animation(.smooth(duration: 0.3), value: isReading)
+    }
+
+    private var navigation: some View {
+        BracketNav(current: .reading, onLibrary: onBack, onReading: {}, onVoicing: onVoicing) {
             conversionControl
         }
-
-        ToolbarItem {
-            Menu {
-                Button("Regenerate Audio…") { isConfirmingRegenerate = true }
-                    .disabled(!libraryStore.canRegenerateSelectedBook)
-                Divider()
-                Button("Remove from Library…", role: .destructive, action: onRemove)
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
-            }
-            .help("More")
-        }
-
-        ToolbarItem {
-            Button {
-                showsChapters.toggle()
-            } label: {
-                Label("Chapters", systemImage: "sidebar.right")
-            }
-            .help(showsChapters ? "Hide chapters" : "Show chapters")
-        }
     }
 
-    // Conversion lives in one place: progress with a stop button while it runs,
-    // "Convert the rest" when the book is only partly done, nothing once it is finished.
+    // Conversion in one place: progress with [stop] while it runs, [voice the rest] when the
+    // book is only partly done, nothing once it is finished.
     @ViewBuilder private var conversionControl: some View {
         if libraryStore.isConvertingSelectedBook {
-            HStack(spacing: 8) {
-                ProgressView(value: book.progress)
-                    .progressViewStyle(.circular)
-                    .controlSize(.small)
-                Text("\(readyCount) of \(book.chapters.count)")
-                    .font(.system(size: 12, weight: .medium))
+            HStack(spacing: 10) {
+                Text("voicing \(readyCount) of \(book.chapters.count)")
                     .monospacedDigit()
-                    .foregroundStyle(ListrTheme.ink)
+                    .foregroundStyle(ListrTheme.text)
                     .contentTransition(.numericText())
-                Button {
-                    libraryStore.cancelConversion()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("Stop converting. Finished chapters are kept.")
+                Button("stop") { libraryStore.cancelConversion() }
+                    .help("Stop voicing. Finished chapters are kept.")
             }
-            .padding(.horizontal, 6)
             .animation(.snappy, value: readyCount)
         } else if libraryStore.conversionQueue.contains(book.id) {
-            Text("Waiting to convert")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(ListrTheme.mutedLabel)
-                .padding(.horizontal, 6)
+            Text("waiting in the queue")
+                .foregroundStyle(ListrTheme.secondary)
                 .help("Starts when the books ahead of it in the queue are done")
         } else if libraryStore.canConvertSelectedBook, book.resumeChapter != nil {
-            Button("Convert the Rest", action: convert)
-                .help("\(book.chapters.count - readyCount) chapters are not converted yet")
+            Button("voice the rest", action: convert)
+                .help("\(book.chapters.count - readyCount) chapters are not voiced yet")
         }
     }
 
-    private var readyCount: Int {
-        Int((book.progress * Double(book.chapters.count)).rounded())
+    // Before anything plays: the title, set large, where the page will be.
+    private var cover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(book.title)
+                .font(.listr(56))
+                .foregroundStyle(ListrTheme.text)
+                .lineLimit(3)
+            Text(book.author)
+                .font(.listr(20))
+                .foregroundStyle(ListrTheme.secondary)
+            if let error = book.chapters.compactMap(\.lastError).first {
+                Text(error)
+                    .font(.listr(13))
+                    .foregroundStyle(.red)
+                    .lineLimit(4)
+                    .textSelection(.enabled)
+                    .padding(.top, 12)
+            }
+        }
+    }
+
+    // MARK: Right: where you are, speed and sleep, the book
+
+    private var sidebar: some View {
+        @Bindable var conversionStore = conversionStore
+
+        return VStack(alignment: .leading, spacing: 0) {
+            BracketHeading(title: "Where you are")
+                .padding(.top, 36)
+
+            ChapterDots(book: book, activeChapterID: activeChapterID, isPlaying: playbackStore.isPlaying, onPlay: play)
+                .padding(.top, 18)
+
+            VStack(spacing: 6) {
+                SliderRow(label: "Speed", value: Self.speedLabel(conversionStore.speed)) {
+                    LineSlider(value: $conversionStore.speed, range: 0.75...2, step: 0.25) { playbackStore.applySpeed($0) }
+                }
+                SleepRow()
+                HStack {
+                    Text("A dot is a chapter")
+                    Spacer()
+                    Text("\(readyCount)/\(book.chapters.count) voiced").monospacedDigit()
+                }
+                .font(.listr(11))
+                .foregroundStyle(ListrTheme.secondary)
+            }
+            .padding(.top, 14)
+
+            HairlineRule().padding(.vertical, 28)
+
+            BracketHeading(title: "This book")
+            HStack(alignment: .top, spacing: 16) {
+                ListrCover(seed: book.title, imagePath: book.coverPath, cornerRadius: 0)
+                    .frame(width: 124, height: 166)
+                VStack(spacing: 8) {
+                    detail("Chapters", "\(book.chapters.count)")
+                    detail("Voiced", "\(readyCount)")
+                    detail("Length", book.durationLabel)
+                }
+            }
+            .padding(.top, 18)
+            Text(book.title)
+                .font(.listr(14))
+                .foregroundStyle(ListrTheme.text)
+                .padding(.top, 12)
+            Text(book.author)
+                .font(.listr(14))
+                .foregroundStyle(ListrTheme.secondary)
+
+            HStack(spacing: 14) {
+                Button("REGENERATE AUDIO") { isConfirmingRegenerate = true }
+                    .disabled(!libraryStore.canRegenerateSelectedBook)
+                Button("REMOVE", action: onRemove)
+            }
+            .buttonStyle(BracketButtonStyle(size: 11))
+            .padding(.top, 14)
+
+            Spacer(minLength: 20)
+
+            PreferencesLink()
+        }
+    }
+
+    private func detail(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).foregroundStyle(ListrTheme.secondary)
+            Spacer()
+            Text(value).foregroundStyle(ListrTheme.text).monospacedDigit()
+        }
+        .font(.listr(11))
+    }
+
+    private static func speedLabel(_ speed: Double) -> String {
+        speed.formatted(.number.precision(.fractionLength(0...2))) + "×"
+    }
+
+    // MARK: State
+
+    private var isLoaded: Bool { playbackStore.hasLoadedChapter(for: book.id) }
+
+    private var isReading: Bool { isLoaded && !playbackStore.currentText.isEmpty }
+
+    private var activeChapterID: Chapter.ID? { isLoaded ? playbackStore.currentChapterID : nil }
+
+    private var readyCount: Int { book.chapters.filter { $0.status == .ready }.count }
+
+    private func play(_ chapter: Chapter) {
+        guard chapter.isReady, chapter.id != activeChapterID else { return }
+        playbackStore.play(bookID: book.id, chapter: chapter, speed: conversionStore.speed)
     }
 
     private func convert() {
         libraryStore.convertSelectedBook(configuration: conversionStore.activeConfiguration)
     }
-
-    // MARK: Reader
-
-    private var isReading: Bool {
-        playbackStore.hasLoadedChapter(for: book.id) && !playbackStore.currentText.isEmpty
-    }
-
-    @ViewBuilder private var reader: some View {
-        if isReading {
-            PagedReader(fontSize: 21)
-                .transition(.opacity)
-        } else {
-            hero
-                .transition(.opacity)
-        }
-    }
-
-    // Before anything plays: the book itself and the single next step.
-    private var hero: some View {
-        VStack(spacing: 24) {
-            ListrCover(seed: book.title, imagePath: book.coverPath, cornerRadius: 8)
-                .frame(width: 168, height: 224)
-                .shadow(color: .black.opacity(0.25), radius: 28, y: 14)
-
-            VStack(spacing: 4) {
-                Text(book.title)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(ListrTheme.ink)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                Text(book.author)
-                    .font(.system(size: 14))
-                    .foregroundStyle(ListrTheme.mutedLabel)
-            }
-
-            heroAction
-        }
-        .frame(maxWidth: 420)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    @ViewBuilder private var heroAction: some View {
-        if let chapter = book.resumeChapter {
-            Button {
-                playbackStore.play(bookID: book.id, chapter: chapter, speed: conversionStore.speed)
-            } label: {
-                Label((chapter.resumePosition ?? 0) > 0 ? "Continue \(chapter.title)" : "Play", systemImage: "play.fill")
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-        } else if libraryStore.isConvertingSelectedBook {
-            VStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
-                hint("Converting the first chapter. You can start listening as soon as it is ready.")
-            }
-        } else if libraryStore.canConvertSelectedBook {
-            VStack(spacing: 12) {
-                Button("Convert to Audio", action: convert)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                if let error = book.chapters.compactMap(\.lastError).first {
-                    Text(error)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.red)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(4)
-                        .textSelection(.enabled)
-                } else {
-                    hint("Read by the \(conversionStore.selectedEngine.title) voice. Chapters unlock one by one.")
-                }
-            }
-        } else {
-            hint("Waiting in the queue. It starts when the books ahead of it are done.")
-        }
-    }
-
-    private func hint(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12))
-            .foregroundStyle(ListrTheme.mutedLabel)
-            .multilineTextAlignment(.center)
-    }
 }
 
-private struct ChapterList: View {
+// Giant [pause] / [play], time left, the chapter track and the skips. A view of its own so the
+// 10 Hz playback clock redraws only this, not the page.
+private struct BookTransport: View {
     @Environment(ConversionStore.self) private var conversionStore
+    @Environment(LibraryStore.self) private var libraryStore
+    @Environment(OverlayStore.self) private var overlayStore
     @Environment(PlaybackStore.self) private var playbackStore
 
     let book: Book
+    let onConvert: () -> Void
 
     var body: some View {
-        List(selection: selection) {
-            Section {
-                ForEach(book.chapters) { chapter in
-                    ChapterRow(chapter: chapter, isActive: activeChapterID == chapter.id, isPlaying: playbackStore.isPlaying)
-                        .tag(chapter.id)
-                        .selectionDisabled(!chapter.isReady)
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .lastTextBaseline) {
+                main
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    if isLoaded {
+                        Text("\((playbackStore.duration - playbackStore.elapsed).listrSpoken) left in this chapter")
+                        Text("Chapter \(chapterNumber) of \(book.chapters.count)")
+                    } else {
+                        Text(status)
+                    }
                 }
-            } header: {
-                HStack {
-                    Text("Chapters")
-                    Spacer()
-                    Text(summary)
-                        .monospacedDigit()
-                }
+                .font(.listr(11))
+                .foregroundStyle(ListrTheme.secondary)
+                .multilineTextAlignment(.trailing)
             }
+
+            HStack(spacing: 18) {
+                Text(isLoaded ? playbackStore.currentTitle : (book.resumeChapter?.title ?? "—"))
+                    .lineLimit(1)
+                    .frame(width: 120, alignment: .leading)
+                LineSlider(value: seekBinding, showsKnob: isLoaded)
+                    .disabled(!isLoaded)
+                Text("\(elapsed.listrTimecode) / \(duration.listrTimecode)")
+                    .monospacedDigit()
+                    .frame(width: 96, alignment: .trailing)
+            }
+            .font(.listr(11))
+            .foregroundStyle(ListrTheme.secondary)
+
+            HStack(spacing: 28) {
+                Button("−15 s") { playbackStore.skip(seconds: -15) }.disabled(!isLoaded)
+                Button("+15 s") { playbackStore.skip(seconds: 15) }.disabled(!isLoaded)
+                Spacer()
+                Button("floating window") { overlayStore.toggle() }
+                    .help("Keep the text on top of other apps  ⇧⌘O")
+                Spacer()
+                Button("previous chapter") { play(previous) }.disabled(previous == nil)
+                Button("next chapter") { play(next) }.disabled(next == nil)
+            }
+            .buttonStyle(BracketButtonStyle())
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden) // the cover-colored backdrop shows through
     }
 
-    private var activeChapterID: Chapter.ID? {
-        playbackStore.currentBookID == book.id ? playbackStore.currentChapterID : nil
-    }
-
-    // Selecting a chapter plays it; the playing one stays selected.
-    private var selection: Binding<Chapter.ID?> {
-        Binding(
-            get: { activeChapterID },
-            set: { id in
-                guard let id, id != activeChapterID, let chapter = book.chapters.first(where: { $0.id == id }) else { return }
-                playbackStore.play(bookID: book.id, chapter: chapter, speed: conversionStore.speed)
+    @ViewBuilder private var main: some View {
+        if isLoaded || book.resumeChapter != nil {
+            Button(isLoaded && playbackStore.isPlaying ? "pause" : "play") {
+                if isLoaded {
+                    playbackStore.togglePlayPause()
+                } else {
+                    play(book.resumeChapter)
+                }
             }
-        )
+            .buttonStyle(BracketButtonStyle(size: 88, restColor: ListrTheme.faint))
+            .keyboardShortcut(.space, modifiers: [])
+        } else if libraryStore.isConvertingSelectedBook {
+            Text("[voicing the first chapter]")
+                .font(.listr(40))
+                .foregroundStyle(ListrTheme.faint)
+        } else if libraryStore.canConvertSelectedBook {
+            Button("convert to audio", action: onConvert)
+                .buttonStyle(BracketButtonStyle(size: 64, restColor: ListrTheme.faint))
+        } else {
+            Text("[waiting in the queue]")
+                .font(.listr(40))
+                .foregroundStyle(ListrTheme.faint)
+        }
     }
 
-    private var summary: String {
-        let total = book.chapters.count
-        let ready = Int((book.progress * Double(total)).rounded())
-        return ready == total ? "\(total)" : "\(ready) of \(total) ready"
+    private var status: String {
+        if let chapter = book.resumeChapter, (chapter.resumePosition ?? 0) > 0 {
+            return "Continues in “\(chapter.title)”"
+        }
+        if book.resumeChapter != nil { return "Starts at the first chapter" }
+        if libraryStore.isConvertingSelectedBook { return "You can listen as soon as it is ready" }
+        return "Read by the \(conversionStore.selectedEngine.title) voice. Chapters unlock one by one."
+    }
+
+    private var isLoaded: Bool { playbackStore.hasLoadedChapter(for: book.id) }
+    private var elapsed: TimeInterval { isLoaded ? playbackStore.elapsed : 0 }
+    private var duration: TimeInterval { isLoaded ? playbackStore.duration : 0 }
+
+    private var seekBinding: Binding<Double> {
+        Binding(get: { isLoaded ? playbackStore.progress : 0 }, set: { playbackStore.seek(to: $0) })
+    }
+
+    private var chapterNumber: Int {
+        (book.chapters.firstIndex { $0.id == playbackStore.currentChapterID } ?? 0) + 1
+    }
+
+    private var previous: Chapter? {
+        guard isLoaded, let id = playbackStore.currentChapterID else { return nil }
+        return book.chapter(before: id)
+    }
+
+    private var next: Chapter? {
+        guard isLoaded, let id = playbackStore.currentChapterID else { return nil }
+        return book.chapter(after: id)
+    }
+
+    private func play(_ chapter: Chapter?) {
+        guard let chapter else { return }
+        playbackStore.play(bookID: book.id, chapter: chapter, speed: conversionStore.speed)
     }
 }
 
-private struct ChapterRow: View {
+// The whole book as dots, one per chapter, inside a ruled box: big for the one playing, solid
+// when voiced, a ring while being voiced, faint until then. Click a voiced dot to play it.
+private struct ChapterDots: View {
+    let book: Book
+    let activeChapterID: Chapter.ID?
+    let isPlaying: Bool
+    let onPlay: (Chapter) -> Void
+
+    private static let perRow = 20
+    private let columns = Array(repeating: GridItem(.fixed(9), spacing: 3), count: perRow)
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 9) {
+                ForEach(book.chapters) { chapter in
+                    Button { onPlay(chapter) } label: { dot(chapter) }
+                        .buttonStyle(.plain)
+                        .disabled(!chapter.isReady)
+                        .help("\(chapter.index). \(chapter.title)")
+                        .accessibilityLabel("\(chapter.title), \(chapter.status.rawValue)")
+                }
+            }
+            .padding(12)
+        }
+        .scrollIndicators(.never)
+        .frame(height: min(200, CGFloat((book.chapters.count + Self.perRow - 1) / Self.perRow) * 18 + 24))
+        .overlay(Rectangle().strokeBorder(ListrTheme.rule, lineWidth: 1))
+    }
+
+    @ViewBuilder private func dot(_ chapter: Chapter) -> some View {
+        Group {
+            if chapter.id == activeChapterID {
+                Circle().fill(ListrTheme.text).frame(width: 9, height: 9)
+            } else {
+                switch chapter.status {
+                case .ready: Circle().fill(ListrTheme.text).frame(width: 4, height: 4)
+                case .converting: Circle().strokeBorder(ListrTheme.text, lineWidth: 1).frame(width: 7, height: 7)
+                case .failed: Circle().fill(.red).frame(width: 4, height: 4)
+                case .pending: Circle().fill(ListrTheme.faint).frame(width: 3, height: 3)
+                }
+            }
+        }
+        .frame(width: 9, height: 9)
+        .contentShape(Rectangle())
+    }
+}
+
+// Sleep timer as a slider: off, then 15 to 60 minutes; [END OF CHAPTER] beside it.
+private struct SleepRow: View {
+    @Environment(PlaybackStore.self) private var playbackStore
+    @State private var minutes: Double = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SliderRow(label: "Sleep timer", value: label) {
+                LineSlider(value: $minutes, range: 0...60, step: 15) { value in
+                    if value == 0 {
+                        playbackStore.sleepTimer = .off
+                    } else {
+                        playbackStore.sleep(afterMinutes: Int(value))
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("END OF CHAPTER") { playbackStore.sleepTimer = .endOfChapter }
+                    .buttonStyle(BracketButtonStyle(size: 11, isCurrent: playbackStore.sleepTimer == .endOfChapter))
+            }
+        }
+        .onChange(of: playbackStore.sleepTimer, initial: true) { _, timer in
+            if case .at = timer { return }
+            minutes = 0
+        }
+    }
+
+    private var label: String {
+        switch playbackStore.sleepTimer {
+        case .off: "off"
+        case .endOfChapter: "end of chapter"
+        case .at(let deadline): "until \(deadline.formatted(date: .omitted, time: .shortened))"
+        }
+    }
+}
+
+private struct ContentsRow: View {
     let chapter: Chapter
     let isActive: Bool
-    let isPlaying: Bool
+    let onPlay: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Group {
-                if isActive {
-                    // ponytail: still, not animated: a looping symbol effect redraws the window every frame.
-                    Image(systemName: isPlaying ? "speaker.wave.2.fill" : "speaker.fill")
-                } else {
-                    Text("\(chapter.index)")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
+        Button(action: onPlay) {
+            HStack(spacing: 6) {
+                Text("\(chapter.index). \(chapter.title)").lineLimit(1)
+                if chapter.status == .converting { Text("· voicing") }
+                if chapter.status == .failed { Text("· failed").foregroundStyle(.red) }
             }
-            .font(.caption)
-            .frame(width: 22)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(chapter.title)
-                    .fontWeight(isActive ? .semibold : .regular)
-                    .lineLimit(1)
-
-                if let lastError = chapter.lastError {
-                    Text(lastError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .lineLimit(2)
-                }
-            }
-
-            Spacer(minLength: 6)
-
-            if chapter.status == .converting {
-                ProgressView()
-                    .controlSize(.small)
-            } else if chapter.status == .failed {
-                Image(systemName: "exclamationmark.circle")
-                    .foregroundStyle(.red)
-            }
+            .font(.listr(14))
+            .foregroundStyle(color)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 2)
-        .opacity(chapter.status == .pending ? 0.45 : 1)
-        .help(chapter.lastError ?? (chapter.isReady ? "Play this chapter" : "Not converted yet"))
+        .buttonStyle(.plain)
+        .disabled(!chapter.isReady)
+        .help(chapter.lastError ?? (chapter.isReady ? "Play this chapter" : "Not voiced yet"))
     }
-}
 
-// The book's own colors behind the whole screen, as Music does behind an album: the cover,
-// blown up and blurred until only its colors remain, under a veil that keeps text readable.
-private struct CoverBackdrop: View {
-    let book: Book
-
-    var body: some View {
-        ListrCover(seed: book.title, imagePath: book.coverPath, cornerRadius: 0)
-            .scaleEffect(1.3)
-            .blur(radius: 80, opaque: true)
-            .drawingGroup() // one static texture, not a live blur under the moving text
-            .overlay(Color(nsColor: .windowBackgroundColor).opacity(0.6))
-            .ignoresSafeArea() // under the toolbar and the glass sidebar too
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+    private var color: Color {
+        if isActive { return ListrTheme.text }
+        return chapter.isReady ? ListrTheme.secondary : ListrTheme.faint
     }
 }
