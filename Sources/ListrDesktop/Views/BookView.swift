@@ -294,14 +294,14 @@ private struct BookTransport: View {
             .font(.listr(11))
             .foregroundStyle(ListrTheme.secondary)
 
-            HStack(spacing: 28) {
+            HStack(spacing: 16) {
                 Button("−15 s") { playbackStore.skip(seconds: -15) }.disabled(!isLoaded)
                 Button("+15 s") { playbackStore.skip(seconds: 15) }.disabled(!isLoaded)
                 Spacer()
                 Button("floating window") { overlayStore.toggle() }
                     .help("Keep the text on top of other apps  ⇧⌘O")
                 Spacer()
-                Button("previous chapter") { play(previous) }.disabled(previous == nil)
+                Button("prev chapter") { play(previous) }.disabled(previous == nil)
                 Button("next chapter") { play(next) }.disabled(next == nil)
             }
             .buttonStyle(BracketButtonStyle())

@@ -26,6 +26,14 @@ struct ReaderSentencesTests {
         let sentence = text.substring(with: ReaderSentences.range(containing: word, in: text))
         #expect(sentence == "Всё смешалось в доме Облонских!")
     }
+
+    @Test("a page left over from a longer chapter does not read past a shorter one")
+    @MainActor func stalePage() {
+        let store = PlaybackStore()
+        store.currentText = "A short new chapter."
+        let page = store.highlightedPage(NSRange(location: 400, length: 900), font: .listrReading(size: 20))
+        #expect(String(page.characters) == "A short new chapter.")
+    }
 }
 
 @Suite("Voice names")

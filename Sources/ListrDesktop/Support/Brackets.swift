@@ -61,6 +61,7 @@ private struct BracketLabel: View {
             configuration.label
             Text("]")
         }
+        .lineLimit(1) // a bracketed word never breaks across lines
         .font(.listr(size))
         .foregroundStyle(color)
         .accessibilityElement(children: .combine)

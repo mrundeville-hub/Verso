@@ -122,12 +122,18 @@ extension PlaybackStore {
     /// links to its own moment in the audio. `nil` shows the start of the chapter.
     func highlightedPage(_ page: NSRange?, font: NSFont) -> AttributedString {
         let source = currentText as NSString
-        let page = page ?? NSRange(location: 0, length: min(source.length, 1200))
-        guard let word = currentWord else {
+        let start = NSRange(location: 0, length: min(source.length, 1200))
+        // Pages cut for the previous chapter linger until this one is paginated: never read past its text.
+        var page = NSIntersectionRange(page ?? start, NSRange(location: 0, length: source.length))
+        if page.length == 0 { page = start }
+        guard let word = currentWord, word.location < source.length else {
             return segment(page, of: source, font: font, color: ListrTheme.upcoming)
         }
 
-        let sentence = NSIntersectionRange(ReaderSentences.range(containing: word.location, in: source), page)
+        // Cut at the page's end, the sentence may end in the space before the next page's first word.
+        let sentence = ReaderSentences.trimmingTrailingSpace(
+            NSIntersectionRange(ReaderSentences.range(containing: word.location, in: source), page), in: source
+        )
         guard sentence.length > 0 else {
             let isHeard = word.location >= NSMaxRange(page)
             return segment(page, of: source, font: font, color: isHeard ? ListrTheme.faint : ListrTheme.upcoming)
@@ -178,10 +184,15 @@ enum ReaderSentences {
             }
         }
         // The sentence breaker keeps the spaces after the full stop; the closing bracket must not.
-        while found.length > 0, let scalar = UnicodeScalar(text.character(at: NSMaxRange(found) - 1)),
+        return trimmingTrailingSpace(found, in: text)
+    }
+
+    static func trimmingTrailingSpace(_ range: NSRange, in text: NSString) -> NSRange {
+        var range = range
+        while range.length > 0, let scalar = UnicodeScalar(text.character(at: NSMaxRange(range) - 1)),
               CharacterSet.whitespacesAndNewlines.contains(scalar) {
-            found.length -= 1
+            range.length -= 1
         }
-        return found
+        return range
     }
 }
