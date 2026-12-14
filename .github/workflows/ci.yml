@@ -1,8 +1,11 @@
 name: CI
 
 on:
+  # The site and the README don't need a macOS build.
   push:
+    paths-ignore: ['docs/**', '**.md']
   pull_request:
+    paths-ignore: ['docs/**', '**.md']
 
 jobs:
   build-and-test:
