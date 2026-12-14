@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-labelledby="t d">
+<title id="t">Voices in Verso</title>
+<desc id="d">Giant bracketed voice names take turns: Irina, Denis, Dmitri and Ruslan are offline Piper voices, Svetlana is an online edge-tts voice.</desc>
+<style>
+svg{--ground:#F5F5F1;--text:#111110;--sec:#6E6E6A;--faint:#BEBEBA;--rule:#D2D2CC}
+@media (prefers-color-scheme:dark){svg{--ground:#121211;--text:#ECECE6;--sec:#8A8A86;--faint:#4C4C49;--rule:#30302E}}
+text{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;fill:var(--text)}
+.bg{fill:var(--ground)}.rule{stroke:var(--rule)}
+.label{font-size:12px;letter-spacing:.3px;fill:var(--sec)}
+.big{font-size:168px;letter-spacing:-6px;opacity:0}
+.kind{font-size:12px;letter-spacing:.3px;fill:var(--sec);opacity:0}
+.row{font-size:26px;fill:var(--faint)}
+/* resting state (reduced motion): irina */
+.n1,.k1{opacity:1}.r1{fill:var(--text)}
+@media (prefers-reduced-motion:no-preference){
+.big{animation:big 12.5s infinite}.row{animation:row 12.5s infinite}
+.k1{animation:k1 12.5s infinite}.k2{animation:k2 12.5s infinite}
+.n2,.r2{animation-delay:2.5s}.n3,.r3{animation-delay:5s}.n4,.r4{animation-delay:7.5s}.n5,.r5{animation-delay:10s}
+.n2,.n3,.n4,.n5{opacity:0}.r1{fill:var(--faint)}
+}
+@keyframes big{0%{opacity:0;transform:translateY(14px)}3%,18%{opacity:1;transform:none}20%,100%{opacity:0;transform:translateY(-10px)}}
+@keyframes row{0%,1%{fill:var(--faint)}3%,18%{fill:var(--text)}20%,100%{fill:var(--faint)}}
+@keyframes k1{0%,79%{opacity:1}80.5%,98.5%{opacity:0}100%{opacity:1}}
+@keyframes k2{0%,79%{opacity:0}80.5%,98.5%{opacity:1}100%{opacity:0}}
+</style>
+<rect class="bg" width="1280" height="360" rx="18"/>
+<text class="label" x="64" y="70">VOICE</text>
+<text class="kind k1" x="64" y="98">PIPER — OFFLINE, FAST</text>
+<text class="kind k2" x="64" y="98">EDGE-TTS — ONLINE</text>
+<text class="big n1" x="52" y="268">[irina]</text>
+<text class="big n2" x="52" y="268">[denis]</text>
+<text class="big n3" x="52" y="268">[dmitri]</text>
+<text class="big n4" x="52" y="268">[ruslan]</text>
+<text class="big n5" x="52" y="268">[svetlana]</text>
+<line class="rule" x1="980" y1="56" x2="980" y2="304"/>
+<text class="label" x="1012" y="70" style="fill:var(--text)">[PREVIEW ANY VOICE]</text>
+<text class="row r1" x="1012" y="128">[irina]</text>
+<text class="row r2" x="1012" y="168">[denis]</text>
+<text class="row r3" x="1012" y="208">[dmitri]</text>
+<text class="row r4" x="1012" y="248">[ruslan]</text>
+<text class="row r5" x="1012" y="288">[svetlana]</text>
+</svg>

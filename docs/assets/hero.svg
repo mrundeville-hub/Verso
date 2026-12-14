@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 440" width="1280" height="440" role="img" aria-labelledby="t d">
+<title id="t">Verso — your books, read aloud, on your Mac</title>
+<desc id="d">A page from Alice's Adventures in Wonderland. The sentence being spoken stands in black inside square brackets, the text already heard fades, and the brackets hop from sentence to sentence.</desc>
+<style>
+svg{--ground:#F5F5F1;--text:#111110;--sec:#6E6E6A;--up:#8A8A86;--faint:#BEBEBA;--rule:#D2D2CC}
+@media (prefers-color-scheme:dark){svg{--ground:#121211;--text:#ECECE6;--sec:#8A8A86;--up:#7A7A76;--faint:#4C4C49;--rule:#30302E}}
+text{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;fill:var(--text)}
+.bg{fill:var(--ground)}
+.rule{stroke:var(--rule);stroke-width:1}
+.mark{font-size:76px;letter-spacing:-3px}
+.promise{font-size:22px}
+.label{font-size:12px;letter-spacing:.3px;fill:var(--sec)}
+.page text{font-size:38px}
+/* resting state (also what reduced motion shows): second sentence is being spoken */
+.s1{fill:var(--faint)}.s2{fill:var(--text)}.s3,.s4{fill:var(--up)}
+.b{fill:var(--text);opacity:0}.b2{opacity:1}
+.dot,.done{fill:var(--text)}
+.done{transform-origin:150px 404px}
+.dot{transform:translateX(200px)}.done{transform:scaleX(.2)}
+@media (prefers-reduced-motion:no-preference){
+.page{animation:page 16s linear infinite}
+.s1{animation:s1 16s linear infinite}.s2{animation:s2 16s linear infinite}
+.s3{animation:s3 16s linear infinite}.s4{animation:s4 16s linear infinite}
+.b1{animation:b1 16s linear infinite}.b2{animation:b2 16s linear infinite}
+.b3{animation:b3 16s linear infinite}.b4{animation:b4 16s linear infinite}
+.dot{animation:dot 16s linear infinite}.done{animation:done 16s linear infinite}
+}
+@keyframes page{0%{opacity:0}3%,95%{opacity:1}100%{opacity:0}}
+@keyframes s1{0%,12%{fill:var(--text)}13.5%,100%{fill:var(--faint)}}
+@keyframes s2{0%,12%{fill:var(--up)}13.5%,32%{fill:var(--text)}33.5%,100%{fill:var(--faint)}}
+@keyframes s3{0%,32%{fill:var(--up)}33.5%,64%{fill:var(--text)}65.5%,100%{fill:var(--faint)}}
+@keyframes s4{0%,64%{fill:var(--up)}65.5%,100%{fill:var(--text)}}
+@keyframes b1{0%,12%{opacity:1}13.5%,100%{opacity:0}}
+@keyframes b2{0%,12%{opacity:0}13.5%,32%{opacity:1}33.5%,100%{opacity:0}}
+@keyframes b3{0%,32%{opacity:0}33.5%,64%{opacity:1}65.5%,100%{opacity:0}}
+@keyframes b4{0%,64%{opacity:0}65.5%,100%{opacity:1}}
+@keyframes dot{0%{transform:translateX(0)}95%{transform:translateX(1000px);animation-timing-function:ease-in-out}100%{transform:translateX(0)}}
+@keyframes done{0%{transform:scaleX(0)}95%{transform:scaleX(1);animation-timing-function:ease-in-out}100%{transform:scaleX(0)}}
+</style>
+<rect class="bg" width="1280" height="440" rx="18"/>
+<text class="mark" x="60" y="104">Verso</text>
+<text class="promise" x="1220" y="80" text-anchor="end">Your books, read aloud. On your Mac.</text>
+<text class="label" x="1220" y="104" text-anchor="end">LOCAL VOICES · READ ALONG · FB2 EPUB TXT</text>
+<line class="rule" x1="64" y1="140" x2="1220" y2="140"/>
+<g class="page">
+<text x="54" y="202"><tspan class="b b1">[</tspan><tspan class="s1">Down, down, down.</tspan><tspan class="b b1">]</tspan><tspan class="b b2">[</tspan><tspan class="s2">Would the fall never come to an end?</tspan><tspan class="b b2">]</tspan></text>
+<text x="54" y="254"><tspan class="b b3">[</tspan><tspan class="s3">“I wonder how many miles I’ve fallen by this time?”</tspan></text>
+<text x="64" y="306"><tspan class="s3">she said aloud.</tspan><tspan class="b b3">]</tspan><tspan class="b b4">[</tspan><tspan class="s4">“I must be getting somewhere near</tspan></text>
+<text x="64" y="358"><tspan class="s4">the centre of the earth.”</tspan><tspan class="b b4">]</tspan></text>
+</g>
+<text class="label" x="64" y="408" style="fill:var(--text)">[PAUSE]</text>
+<line class="rule" x1="150" y1="404" x2="1150" y2="404"/>
+<rect class="done" x="150" y="403" width="1000" height="2"/>
+<circle class="dot" cx="150" cy="404" r="6"/>
+<text class="label" x="1220" y="408" text-anchor="end">PAGE 1</text>
+</svg>

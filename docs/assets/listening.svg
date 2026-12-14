@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-labelledby="t d">
+<title id="t">Five weeks of listening</title>
+<desc id="d">A grid of thirty-five dots, one for each day of the last five weeks. Dots grow on the days with more minutes listened.</desc>
+<style>
+svg{--ground:#F5F5F1;--text:#111110;--sec:#6E6E6A;--faint:#BEBEBA;--rule:#D2D2CC}
+@media (prefers-color-scheme:dark){svg{--ground:#121211;--text:#ECECE6;--sec:#8A8A86;--faint:#4C4C49;--rule:#30302E}}
+text{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;fill:var(--text)}
+.bg{fill:var(--ground)}.rule{stroke:var(--rule);fill:none}
+.label{font-size:12px;letter-spacing:.3px}
+.k{font-size:17px;fill:var(--sec)}.v{font-size:17px;text-anchor:end}
+.big{font-size:50px;letter-spacing:-1.5px}
+.rest circle{fill:var(--faint)}
+.on circle{fill:var(--text);transform-box:fill-box;transform-origin:center}
+@media (prefers-reduced-motion:no-preference){
+.on circle{animation:grow 4s cubic-bezier(.3,0,.2,1) infinite alternate both}
+}
+@keyframes grow{0%,12%{transform:scale(.12)}70%,100%{transform:scale(1)}}
+</style>
+<rect class="bg" width="1280" height="360" rx="18"/>
+<text class="label" x="64" y="70">[FIVE WEEKS OF LISTENING]</text>
+<rect class="rule" x="64.5" y="92.5" width="420" height="212"/>
+<g class="rest">
+<circle cx="106" cy="118" r="1.5"/><circle cx="218" cy="118" r="1.5"/><circle cx="274" cy="118" r="1.5"/><circle cx="330" cy="118" r="1.5"/><circle cx="386" cy="118" r="1.5"/><circle cx="442" cy="118" r="1.5"/><circle cx="106" cy="158" r="1.5"/><circle cx="162" cy="158" r="1.5"/><circle cx="274" cy="158" r="1.5"/><circle cx="330" cy="158" r="1.5"/><circle cx="386" cy="158" r="1.5"/><circle cx="442" cy="158" r="1.5"/><circle cx="106" cy="198" r="1.5"/><circle cx="162" cy="198" r="1.5"/><circle cx="218" cy="198" r="1.5"/><circle cx="274" cy="198" r="1.5"/><circle cx="330" cy="198" r="1.5"/><circle cx="386" cy="198" r="1.5"/><circle cx="442" cy="198" r="1.5"/><circle cx="106" cy="238" r="1.5"/><circle cx="330" cy="238" r="1.5"/><circle cx="386" cy="238" r="1.5"/><circle cx="442" cy="238" r="1.5"/><circle cx="106" cy="278" r="1.5"/><circle cx="162" cy="278" r="1.5"/><circle cx="218" cy="278" r="1.5"/><circle cx="330" cy="278" r="1.5"/><circle cx="386" cy="278" r="1.5"/>
+</g>
+<g class="on">
+<circle cx="162" cy="118" r="5" style="animation-delay:0.00s"/>
+<circle cx="218" cy="158" r="5" style="animation-delay:0.18s"/>
+<circle cx="162" cy="238" r="6" style="animation-delay:0.36s"/>
+<circle cx="218" cy="238" r="13" style="animation-delay:0.54s"/>
+<circle cx="274" cy="238" r="6" style="animation-delay:0.72s"/>
+<circle cx="274" cy="278" r="15" style="animation-delay:0.90s"/>
+<circle cx="442" cy="278" r="4" style="animation-delay:1.08s"/>
+</g>
+<text class="big" x="556" y="140">A dot a day,</text>
+<text class="big" x="556" y="198" style="fill:var(--sec)">bigger when you</text>
+<text class="big" x="556" y="256" style="fill:var(--sec)">listened longer.</text>
+<line class="rule" x1="1000" y1="92.5" x2="1216" y2="92.5"/>
+<text class="k" x="1000" y="124">December</text><text class="v" x="1216" y="124">1 h 48 min</text>
+<line class="rule" x1="1000" y1="140.5" x2="1216" y2="140.5"/>
+<text class="k" x="1000" y="172">2026</text><text class="v" x="1216" y="172">1 h 56 min</text>
+<line class="rule" x1="1000" y1="188.5" x2="1216" y2="188.5"/>
+<text class="k" x="1000" y="220">Streak</text><text class="v" x="1216" y="220">1 day</text>
+<line class="rule" x1="1000" y1="236.5" x2="1216" y2="236.5"/>
+</svg>

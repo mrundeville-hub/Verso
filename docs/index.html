@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verso — your books, read aloud, on your Mac</title>
+<meta name="description" content="Verso is a native macOS app that turns FB2, EPUB and TXT books into audiobooks with local voices, and lets you read along sentence by sentence.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Verso — your books, read aloud, on your Mac">
+<meta property="og:description" content="Local text-to-speech for your books, with the sentence being spoken set in brackets.">
+<meta property="og:image" content="https://mrundeville-hub.github.io/Verso/assets/reading.png">
+<link rel="icon" href="assets/icon.png">
+<style>
+:root{--ground:#F5F5F1;--text:#111110;--sec:#6E6E6A;--up:#8A8A86;--faint:#BEBEBA;--rule:#D2D2CC;
+  --edge:rgba(0,0,0,.3);--shade:rgba(40,40,30,.13);--g:clamp(16px,4vw,56px)}
+@media (prefers-color-scheme:dark){:root{--ground:#121211;--text:#ECECE6;--sec:#8A8A86;--up:#7A7A76;--faint:#4C4C49;--rule:#30302E;
+  --edge:rgba(255,255,255,.22);--shade:rgba(0,0,0,.6)}}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{background:var(--ground);color:var(--text);font:17px/1.45 "Helvetica Neue",Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+img{display:block;max-width:100%;height:auto}
+[hidden]{display:none!important}
+:focus-visible{outline:1px solid var(--text);outline-offset:4px}
+.wrap{max-width:1400px;margin:0 auto;padding:0 var(--g)}
+
+/* [word]: grey until hovered or current */
+.b{color:var(--sec);white-space:nowrap;transition:color .12s ease-out}
+.b:hover,.b:focus-visible,.b[aria-current],.b[aria-pressed=true]{color:var(--text)}
+.label{font-size:12px;letter-spacing:.02em;text-transform:uppercase;color:var(--sec)}
+.giant{display:inline-block;font-size:clamp(56px,10.5vw,150px);line-height:1;letter-spacing:-.04em;color:var(--faint);white-space:nowrap;transition:color .12s ease-out}
+.giant:hover,.giant:focus-visible{color:var(--text)}
+
+/* the read-along states; brackets hang outside the sentence so nothing reflows */
+.s{color:var(--up);margin-right:.16em;transition:color .25s}
+.s.heard{color:var(--faint)}
+.s.cur{color:var(--text)}
+.w{position:relative;white-space:nowrap}
+.w>i{position:absolute;top:0;font-style:normal;opacity:0;transition:opacity .2s}
+.w>i.o{right:100%}.w>i.c{left:100%}
+.cur .w>i{opacity:1}
+
+.nav{position:sticky;top:0;z-index:5;background:var(--ground)}
+.nav .wrap{display:flex;gap:clamp(12px,4.5vw,88px);align-items:baseline;padding-top:18px;padding-bottom:18px;font-size:14px}
+.nav .gh{margin-left:auto}
+
+.hero{padding-top:clamp(28px,4.5vw,64px)}
+.hero .icon{width:clamp(72px,8vw,104px);margin-left:-8px}
+h1{font-weight:400;font-size:clamp(46px,8vw,112px);line-height:.98;letter-spacing:-.04em;margin:clamp(20px,3vw,40px) 0}
+h1 .s{display:block;margin:0}
+.lede{font-size:clamp(18px,1.7vw,24px);line-height:1.35;max-width:31em;color:var(--sec)}
+.cta{display:flex;flex-wrap:wrap;gap:8px 28px;margin:clamp(24px,3vw,40px) 0 clamp(44px,5vw,72px);font-size:clamp(22px,2.4vw,32px);letter-spacing:-.01em}
+.cta .b:first-child{color:var(--text)}
+.cta .b:first-child:hover{color:var(--sec)}
+
+.shot img{width:100%;filter:drop-shadow(0 0 .5px var(--edge)) drop-shadow(0 30px 60px var(--shade))}
+.cap{margin-top:18px}
+
+section[id]{scroll-margin-top:56px}
+.sec{margin-top:clamp(96px,13vw,208px)}
+.head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,4fr);gap:16px 24px;border-top:1px solid var(--rule);padding-top:18px;margin-bottom:clamp(40px,6vw,88px)}
+h2{font-weight:400;font-size:clamp(30px,4.5vw,64px);line-height:1.04;letter-spacing:-.03em;max-width:17em}
+h2 span{color:var(--up)}
+.note{grid-column:2;max-width:34em;color:var(--sec)}
+
+/* live read-along */
+.demo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,4fr);gap:0 24px}
+.demo>*{grid-column:2}
+.demo .langs{grid-column:1;grid-row:1/span 6;display:flex;flex-direction:column;align-items:flex-start;gap:6px;font-size:14px}
+.pages{display:grid;margin:14px 0 22px;font-size:clamp(21px,2.5vw,35px);line-height:1.32;letter-spacing:-.012em;max-width:29em}
+.page{grid-area:1/1;opacity:0;visibility:hidden;transition:opacity .3s,visibility 0s .3s}
+.page.on{opacity:1;visibility:visible;transition:opacity .5s .3s,visibility 0s .3s}
+.pages .w{cursor:pointer}
+.pages .w:hover{color:var(--text)}
+.ctl{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin:clamp(20px,3vw,48px) 0 clamp(14px,2vw,28px)}
+.ctl .side{text-align:right;font-size:14px;color:var(--sec);padding-bottom:1.2vw}
+.speed{display:flex;align-items:center;gap:14px;justify-content:flex-end;margin-top:8px}
+.speed input{width:120px}
+.speed output{min-width:3.2em;color:var(--text)}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:24px;background:none;cursor:pointer;display:block}
+input[type=range]::-webkit-slider-runnable-track{height:1px;background:var(--rule)}
+input[type=range]::-moz-range-track{height:1px;background:var(--rule)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;margin-top:-6px;border-radius:50%;background:var(--text)}
+input[type=range]::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:50%;background:var(--text)}
+.real{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,4fr);gap:16px 24px;margin-top:clamp(56px,8vw,120px)}
+.real img{max-width:min(100%,870px);border:1px solid var(--rule)}
+
+/* library */
+.search{display:block;width:100%;font:inherit;color:var(--text);background:none;border:0;border-radius:0;padding:6px 0;margin-bottom:10px;-webkit-appearance:none;appearance:none}
+.search::placeholder{color:var(--up);opacity:1}
+.views{display:flex;gap:14px;margin-bottom:22px}
+.views b{font-weight:400;color:var(--text)}
+.titles{list-style:none;margin-bottom:clamp(56px,8vw,120px);min-height:1em}
+.titles li{display:flex;justify-content:space-between;align-items:center;gap:24px}
+.titles .t{font-size:clamp(30px,5.1vw,72px);line-height:1.08;letter-spacing:-.035em;color:var(--faint);transition:color .12s ease-out}
+.titles li:hover .t,.titles .now .t{color:var(--text)}
+.titles .m{flex:none;text-align:right;font-size:14px;line-height:1.3}
+.titles .m span{display:block;color:var(--sec)}
+.none{color:var(--sec)}
+.shot+.shot{margin-top:clamp(40px,6vw,88px)}
+
+/* voices */
+.group{margin-bottom:clamp(24px,3vw,40px)}
+.group p{margin-bottom:4px}
+.v{display:inline-block;margin-right:.18em;font-size:clamp(38px,7.4vw,108px);line-height:1.06;letter-spacing:-.04em;color:var(--faint);white-space:nowrap;transition:color .12s ease-out}
+.v:hover{color:var(--text)}
+code,pre{font:14px/1.6 ui-monospace,"SF Mono",Menlo,monospace}
+.cmd{border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:16px 0;margin-top:clamp(32px,4vw,56px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,4fr);gap:8px 24px}
+.cmd code{overflow-wrap:anywhere}
+.cmd p:last-child{grid-column:2;color:var(--sec);max-width:34em}
+
+/* floating window: the shot stays put while the text scrolls past */
+.stay{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(24px,6vw,96px);align-items:start}
+.float{position:sticky;top:72px;margin-left:-4%}
+/* the capture carries a flat, clipped shadow margin: crop to the window and cast a real one */
+.float{filter:drop-shadow(0 0 .5px var(--edge)) drop-shadow(0 24px 48px var(--shade))}
+.float img{max-height:calc(100vh - 130px);width:auto;margin:0 auto;clip-path:inset(7.3% 6% 3.4% 6% round 12px)}
+.float .label{text-align:center;margin-top:-6px}
+.blk{border-top:1px solid var(--rule);padding:18px 0 clamp(72px,11vw,168px)}
+.blk:last-child{padding-bottom:0}
+h3{font-weight:400;font-size:clamp(28px,3.4vw,48px);line-height:1.05;letter-spacing:-.03em;margin:clamp(20px,3vw,44px) 0 16px}
+.blk p:not(.label){max-width:30em;color:var(--sec)}
+.blk p+p{margin-top:12px}
+.dots{display:grid;grid-template-columns:repeat(7,1fr);max-width:420px;border:1px solid var(--rule);padding:14px 22px;margin:28px 0 8px}
+.dots i{height:38px;display:grid;place-items:center}
+.dots i::after{content:"";width:var(--d,3px);height:var(--d,3px);border-radius:50%;background:var(--faint)}
+.dots i[style]::after{background:var(--text);transform:scale(.12);transition:transform .9s cubic-bezier(.3,0,.2,1) var(--t,0s)}
+.dots.in i::after{transform:none}
+.totals{max-width:420px;font-size:14px}
+.totals div{display:flex;justify-content:space-between;padding:5px 0;color:var(--sec)}
+.totals b{font-weight:400;color:var(--text)}
+.chapters{display:flex;flex-wrap:wrap;gap:10px 14px;max-width:420px;margin:28px 0 10px}
+.chapters i{width:6px;height:6px;border-radius:50%;background:var(--text)}
+
+/* keyboard */
+.keys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;margin-left:calc(20% + 19px)}
+.keys div{display:flex;justify-content:space-between;align-items:baseline;gap:16px;border-top:1px solid var(--rule);padding:14px 0 22px}
+.keys dt{font-size:clamp(24px,2.8vw,38px);letter-spacing:-.02em;white-space:nowrap}
+.keys dd{color:var(--sec);text-align:right}
+
+/* build */
+.build{margin-left:calc(20% + 19px)}
+.build pre{border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:20px 0;overflow-x:auto}
+.build .row{display:flex;flex-wrap:wrap;gap:8px 28px;margin-top:16px}
+.build p{color:var(--sec);max-width:34em;margin-top:28px}
+.build p code{color:var(--text)}
+
+footer.wrap{margin-top:clamp(96px,13vw,208px);padding-bottom:28px}
+footer .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24px;border-top:1px solid var(--rule);padding-top:18px;margin-top:clamp(24px,4vw,56px);font-size:14px;color:var(--sec)}
+
+@media (max-width:760px){
+  .nav .gh{display:none}
+  .nav .wrap{font-size:13px;justify-content:space-between;gap:8px}
+  .head,.demo,.real,.cmd{grid-template-columns:minmax(0,1fr)}
+  .demo>*,.note,.cmd p:last-child{grid-column:1}
+  .demo .langs{grid-row:auto;flex-direction:row;gap:16px;margin-bottom:18px}
+  .titles .m{display:none}
+  .stay{grid-template-columns:minmax(0,1fr)}
+  .float{position:static;margin:0 0 40px}
+  .float img{max-height:none;width:min(100%,340px)}
+  .float .label{display:none}
+  .keys{grid-template-columns:minmax(0,1fr)}
+  .keys,.build{margin-left:0}
+  .ctl{flex-direction:column;align-items:flex-start}
+  .ctl .side{text-align:left}
+  .speed{justify-content:flex-start}
+}
+
+@media (prefers-reduced-motion:no-preference){
+  html{scroll-behavior:smooth}
+  /* the headline is read aloud too */
+  h1 .s1{animation:h1a 7s infinite}h1 .s2{animation:h1b 7s infinite}
+  h1 .s1 i{animation:h1c 7s infinite}h1 .s2 i{animation:h1d 7s infinite}
+  @keyframes h1a{0%,46%{color:var(--text)}50%,100%{color:var(--faint)}}
+  @keyframes h1b{0%,46%{color:var(--up)}50%,100%{color:var(--text)}}
+  @keyframes h1c{0%,46%{opacity:1}50%,100%{opacity:0}}
+  @keyframes h1d{0%,46%{opacity:0}50%,100%{opacity:1}}
+  /* voices take turns, chapters get voiced one by one */
+  .v{animation:turn 14.4s calc(var(--i)*1.8s) infinite}
+  @keyframes turn{0%,1%{color:var(--faint)}3%,11%{color:var(--text)}13.5%,100%{color:var(--faint)}}
+  .v:hover{animation:none}
+  .chapters i{animation:voiced 12s calc(var(--i)*.4s) infinite both}
+  @keyframes voiced{0%{background:var(--faint)}2%,100%{background:var(--text)}}
+  @supports (animation-timeline:view()){
+    .shot img{animation:rise linear both;animation-timeline:view();animation-range:entry 0% entry 65%}
+    @keyframes rise{from{opacity:.3;transform:translateY(48px) scale(.94)}to{opacity:1;transform:none}}
+  }
+}
+</style>
+</head>
+<body>
+
+<header class="nav"><div class="wrap">
+  <a href="#top">Verso</a>
+  <a class="b" href="#read">[read along]</a>
+  <a class="b" href="#library">[library]</a>
+  <a class="b" href="#voices">[voices]</a>
+  <a class="b" href="#build">[build]</a>
+  <a class="b gh" href="https://github.com/mrundeville-hub/Verso">[github]</a>
+</div></header>
+
+<main>
+<section class="hero wrap" id="top">
+  <img class="icon" src="assets/icon.png" width="512" height="512" alt="Verso app icon: VER SO in bold white type on black, its left side seen through ribbed glass">
+  <h1>
+    <span class="s s1 cur"><span class="w"><i class="o" aria-hidden="true">[</i>Your</span> books, read <span class="w">aloud.<i class="c" aria-hidden="true">]</i></span></span>
+    <span class="s s2"><span class="w"><i class="o" aria-hidden="true">[</i>On</span> your <span class="w">Mac.<i class="c" aria-hidden="true">]</i></span></span>
+  </h1>
+  <p class="lede">Verso turns FB2, EPUB and TXT books into audiobooks with voices that run on your Mac, and keeps your place in the text while it reads.</p>
+  <p class="cta"><a class="b" href="https://github.com/mrundeville-hub/Verso">[view on github]</a> <a class="b" href="#build">[build it]</a></p>
+  <picture class="shot">
+    <source srcset="assets/reading-dark.png" media="(prefers-color-scheme:dark)" width="3000" height="1915">
+    <img src="assets/reading.png" width="2400" height="1767" alt="Verso reading a book aloud: a page of prose with one sentence in black inside square brackets, the text already heard in faint grey, and a giant [pause] below">
+  </picture>
+</section>
+
+<section class="sec wrap" id="read">
+  <div class="head">
+    <p class="label">[Read along]</p>
+    <h2>It reads. You follow. <span>The sentence being spoken stands in brackets. What you have heard fades behind it.</span></h2>
+    <p class="note">This one is live. Click any word and the voice jumps there; when it reaches the last line, the page turns itself.</p>
+  </div>
+  <div class="demo" id="demo">
+    <div class="langs">
+      <button class="b" data-lang="en" aria-pressed="true">[english]</button>
+      <button class="b" data-lang="ru" aria-pressed="false" lang="ru">[русский]</button>
+    </div>
+    <p class="label" id="chap"></p>
+    <div class="pages" id="pages"></div>
+    <p class="label" id="pageno"></p>
+    <div class="ctl">
+      <button class="giant" id="play">[play]</button>
+      <div class="side">
+        <p>No sound here, only the page.</p>
+        <label class="speed">Speed <input type="range" id="speed" min="0.5" max="2" step="0.25" value="1"> <output id="speedout">1×</output></label>
+      </div>
+    </div>
+    <input type="range" id="seek" min="0" value="0" aria-label="Position in the chapter">
+  </div>
+  <div class="real">
+    <p class="label">[Recorded in the app]</p>
+    <img src="assets/readalong.gif" width="870" height="390" loading="lazy" alt="Screen recording of Verso reading Russian prose aloud, the brackets hopping from sentence to sentence">
+  </div>
+</section>
+
+<section class="sec wrap" id="library">
+  <div class="head">
+    <p class="label">[Library]</p>
+    <h2>A library set in type. <span>Every book is a giant bracketed title. Prefer pictures? Switch to covers or Cover Flow.</span></h2>
+  </div>
+  <p class="label views"><span>View</span> <b>[Titles]</b> <span>Covers</span> <span>Cover Flow</span></p>
+  <input class="search" id="search" type="search" placeholder="Type to search" aria-label="Search the library" autocomplete="off">
+  <ul class="titles" id="titles">
+    <li class="now"><span class="t">[alice’s adventures in wonderland]</span><span class="m">Lewis Carroll<span>playing</span></span></li>
+    <li lang="ru"><span class="t">[анна каренина]</span><span class="m">Лев Толстой<span lang="en">62% voiced</span></span></li>
+    <li><span class="t">[moby-dick]</span><span class="m">Herman Melville<span>not voiced yet</span></span></li>
+    <li><span class="t">[the merchant of venice]</span><span class="m">William Shakespeare<span>not voiced yet</span></span></li>
+    <li><span class="t">[walden]</span><span class="m">Henry David Thoreau<span>not voiced yet</span></span></li>
+    <li><span class="t">[ulysses]</span><span class="m">James Joyce<span>not voiced yet</span></span></li>
+  </ul>
+  <picture class="shot">
+    <source srcset="assets/library-dark.png" media="(prefers-color-scheme:dark)" width="3000" height="1915">
+    <img src="assets/library.png" width="2400" height="1767" loading="lazy" alt="Verso library in the titles view: book titles as giant bracketed lowercase words, the one playing in black, with a sidebar showing the current book's cover and five weeks of listening">
+  </picture>
+  <p class="label cap">Titles</p>
+  <picture class="shot" style="display:block">
+    <img src="assets/covers.png" width="3000" height="1915" loading="lazy" alt="Verso library in the covers view: a grid of book covers with title, author and how much of each is voiced">
+  </picture>
+  <p class="label cap">Covers</p>
+</section>
+
+<section class="sec wrap" id="voices">
+  <div class="head">
+    <p class="label">[Voices]</p>
+    <h2>Voices that live on your Mac. <span>Neural voices that run offline, online ones when you want them, and room for any engine you like.</span></h2>
+    <p class="note">Piper and Silero work without a connection. Microsoft Edge voices come through edge-tts when you are online. macOS system voices are built in. Preview any voice before you voice a whole book.</p>
+  </div>
+  <div class="group"><p class="label">Piper — offline</p>
+    <span class="v" style="--i:0">[denis]</span><span class="v" style="--i:1">[dmitri]</span><span class="v" style="--i:2">[irina]</span><span class="v" style="--i:3">[ruslan]</span></div>
+  <div class="group"><p class="label">edge-tts — online</p>
+    <span class="v" style="--i:4">[svetlana]</span><span class="v" style="--i:5">[dmitry]</span></div>
+  <div class="group"><p class="label">Other</p>
+    <span class="v" style="--i:6">[macos voice]</span><span class="v" style="--i:7">[custom command]</span></div>
+  <div class="cmd">
+    <p class="label">[Custom command]</p>
+    <code>edge-tts --voice ru-RU-SvetlanaNeural --file {text_file} --write-media {output}</code>
+    <p>Any command-line TTS works. Verso hands it the chapter as <code>{text_file}</code> and expects audio at <code>{output}</code>.</p>
+  </div>
+</section>
+
+<section class="sec wrap stay" id="more">
+  <div class="float">
+    <img src="assets/floating.png" width="816" height="1440" loading="lazy" alt="Verso's floating window: a tall, narrow reading window with the current sentence in brackets, small [pause] and [close] controls and a progress line">
+    <p class="label">Keep scrolling. It stays.</p>
+  </div>
+  <div>
+    <div class="blk">
+      <p class="label">[Floating window]</p>
+      <h3>A window that stays.</h3>
+      <p>A tall reading window that floats above your other apps, so the text sits beside whatever else you are doing. ⇧⌘O opens it.</p>
+    </div>
+    <div class="blk">
+      <p class="label">[Five weeks of listening]</p>
+      <h3>A dot a day.</h3>
+      <p>Bigger when you listened longer. With totals for the month and the year, and your streak in days.</p>
+      <div class="dots" id="dots" aria-hidden="true"></div>
+      <div class="totals">
+        <div>December <b>1 h 48 min</b></div>
+        <div>2026 <b>1 h 56 min</b></div>
+        <div>Streak <b>1 day</b></div>
+      </div>
+      <p style="margin-top:28px">A speed slider, and a sleep timer that stops after a number of minutes or at the end of the chapter.</p>
+    </div>
+    <div class="blk">
+      <p class="label">[Formats]</p>
+      <h3>FB2, EPUB, TXT.</h3>
+      <p>Voicing runs chapter by chapter and picks up where it stopped. Chapters unlock one by one, so you can start listening while the rest are still being voiced.</p>
+      <div class="chapters" id="chapters" aria-hidden="true"></div>
+      <p class="label">A dot is a chapter</p>
+    </div>
+    <div class="blk">
+      <p class="label">[Private]</p>
+      <h3>Nothing leaves your Mac.</h3>
+      <p>No account, no cloud. Books, audio and listening history stay on your disk. The one exception is the one you choose: the online Edge voices send the text to be spoken.</p>
+    </div>
+  </div>
+</section>
+
+<section class="sec wrap" id="keyboard">
+  <div class="head">
+    <p class="label">[Keyboard]</p>
+    <h2>Hands on the keys.</h2>
+  </div>
+  <dl class="keys">
+    <div><dt>space</dt><dd>play or pause</dd></div>
+    <div><dt>esc</dt><dd>back to the library</dd></div>
+    <div><dt>⌘1 ⌘2 ⌘3</dt><dd>library, reading, voicing</dd></div>
+    <div><dt>⇧⌘O</dt><dd>floating window</dd></div>
+    <div><dt>⌃⌘S</dt><dd>notes column</dd></div>
+    <div><dt>⌥⌘S</dt><dd>sidebar</dd></div>
+  </dl>
+</section>
+
+<section class="sec wrap" id="build">
+  <div class="head">
+    <p class="label">[Build]</p>
+    <h2>Build it. <span>There is no packaged release yet. With macOS 14 or later and a Swift toolchain, it is one script.</span></h2>
+  </div>
+  <div class="build">
+<pre id="cmd">git clone https://github.com/mrundeville-hub/Verso
+cd Verso
+script/build_and_run.sh</pre>
+    <div class="row">
+      <button class="b" id="copy">[copy]</button>
+      <a class="b" href="https://github.com/mrundeville-hub/Verso/blob/main/docs/VOICES.md">[voice setup guide]</a>
+      <a class="b" href="https://github.com/mrundeville-hub/Verso">[source on github]</a>
+    </div>
+    <p>Or plain SwiftPM: <code>swift build</code>, then <code>swift run ListrDesktop</code>.</p>
+  </div>
+</section>
+</main>
+
+<footer class="wrap">
+  <a class="giant" href="https://github.com/mrundeville-hub/Verso">[verso]</a>
+  <div class="row"><span>MIT license</span><a class="b" href="https://github.com/mrundeville-hub/Verso">[github.com/mrundeville-hub/Verso]</a></div>
+</footer>
+
+<script>
+(() => {
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; };
+
+// ---- read along: public-domain text, one array per page, one string per sentence
+const BOOKS = {
+  en: { chap: 'Alice’s Adventures in Wonderland · Chapter I', pages: [[
+    'Down, down, down.', 'Would the fall never come to an end?',
+    '“I wonder how many miles I’ve fallen by this time?” she said aloud.',
+    '“I must be getting somewhere near the centre of the earth.',
+    'Let me see: that would be four thousand miles down, I think—”',
+    '(for, you see, Alice had learnt several things of this sort in her lessons in the schoolroom, and though this was not a very good opportunity for showing off her knowledge, as there was no one to listen to her, still it was good practice to say it over)'
+  ], [
+    '“—yes, that’s about the right distance—but then I wonder what Latitude or Longitude I’ve got to?”',
+    '(Alice had no idea what Latitude was, or Longitude either, but thought they were nice grand words to say.)',
+    'Presently she began again.', '“I wonder if I shall fall right through the earth!',
+    'How funny it’ll seem to come out among the people that walk with their heads downward!',
+    'The Antipathies, I think—”'
+  ], [
+    '(she was rather glad there was no one listening, this time, as it didn’t sound at all the right word)',
+    '“—but I shall have to ask them what the name of the country is, you know.',
+    'Please, Ma’am, is this New Zealand or Australia?”',
+    '(and she tried to curtsey as she spoke—fancy curtseying as you’re falling through the air!',
+    'Do you think you could manage it?)'
+  ]] },
+  ru: { chap: 'Анна Каренина · Часть первая', pages: [[
+    'Все счастливые семьи похожи друг на друга, каждая несчастливая семья несчастлива по-своему.',
+    'Всё смешалось в доме Облонских.',
+    'Жена узнала, что муж был в связи с бывшею в их доме француженкою-гувернанткой, и объявила мужу, что не может жить с ним в одном доме.',
+    'Положение это продолжалось уже третий день и мучительно чувствовалось и самими супругами, и всеми членами семьи, и домочадцами.'
+  ], [
+    'Все члены семьи и домочадцы чувствовали, что нет смысла в их сожительстве и что на каждом постоялом дворе случайно сошедшиеся люди более связаны между собой, чем они, члены семьи и домочадцы Облонских.',
+    'Жена не выходила из своих комнат, мужа третий день не было дома.',
+    'Дети бегали по всему дому, как потерянные; англичанка поссорилась с экономкой и написала записку приятельнице, прося приискать ей новое место.'
+  ]] }
+};
+const pagesEl = $('#pages'), playBtn = $('#play'), seek = $('#seek');
+let lang = 'en', words = [], sents = [], pos = 0, timer = 0, speed = 1, playing = false, paused = calm;
+
+function build() {
+  const book = BOOKS[lang];
+  words = []; sents = []; pos = 0;
+  pagesEl.lang = lang; $('#chap').lang = lang; $('#chap').textContent = book.chap;
+  pagesEl.replaceChildren(...book.pages.map((page, p) => {
+    const pageEl = el('p', 'page');
+    for (const text of page) {
+      const s = el('span', 's'), list = text.split(' ');
+      list.forEach((t, i) => {
+        const w = el('span', 'w', t);
+        w.dataset.i = words.length;
+        if (!i) w.prepend(el('i', 'o', '['));
+        if (i == list.length - 1) w.append(el('i', 'c', ']'));
+        words.push({ p, s: sents.length, len: t.length, end: i == list.length - 1 });
+        s.append(w, ' ');
+      });
+      sents.push(s); pageEl.append(s);
+    }
+    return pageEl;
+  }));
+  seek.max = words.length - 1;
+  show();
+}
+function show() {
+  const w = words[pos];
+  sents.forEach((s, i) => s.className = 's' + (i < w.s ? ' heard' : i == w.s ? ' cur' : ''));
+  [...pagesEl.children].forEach((pg, i) => pg.classList.toggle('on', i == w.p));
+  $('#pageno').textContent = `Page ${w.p + 1} of ${pagesEl.children.length}`;
+  seek.value = pos;
+}
+function tick() {
+  clearTimeout(timer);
+  if (!playing) return;
+  const w = words[pos];
+  timer = setTimeout(() => { pos = (pos + 1) % words.length; show(); tick(); }, ((w.len + 1) * 50 + (w.end ? 300 : 0)) / speed);
+}
+function play(on) { playing = on; playBtn.textContent = on ? '[pause]' : '[play]'; tick(); }
+function go(i) { pos = i; show(); tick(); }
+
+build();
+playBtn.onclick = () => { paused = playing; play(!playing); };
+seek.oninput = () => go(+seek.value);
+pagesEl.onclick = e => { const w = e.target.closest('.w'); if (w) go(+w.dataset.i); };
+$('#speed').oninput = e => { speed = +e.target.value; $('#speedout').textContent = speed + '×'; };
+$$('[data-lang]').forEach(b => b.onclick = () => {
+  lang = b.dataset.lang;
+  $$('[data-lang]').forEach(x => x.setAttribute('aria-pressed', x == b));
+  build(); tick();
+});
+// the voice only speaks while the page is in view, and never starts by itself for reduced motion
+new IntersectionObserver(([e]) => { if (!paused) play(e.isIntersecting); }, { threshold: .35 }).observe($('#demo'));
+
+// ---- library: type to search
+$('#search').oninput = e => {
+  const q = e.target.value.trim().toLowerCase(), list = $('#titles');
+  let hits = 0;
+  $$('#titles li:not(.none)').forEach(li => { const hit = li.textContent.toLowerCase().includes(q); li.hidden = !hit; hits += hit; });
+  $('#titles .none')?.remove();
+  if (!hits) list.append(el('li', 'none', 'No books match.'));
+};
+
+// ---- five weeks of listening (dot size = minutes that day) and chapter dots
+const minutes = { 1: 10, 9: 10, 22: 12, 23: 26, 24: 12, 31: 30, 34: 8 };
+$('#dots').append(...Array.from({ length: 35 }, (_, i) => {
+  const d = el('i', '');
+  if (minutes[i]) d.style.cssText = `--d:${minutes[i]}px;--t:${Object.keys(minutes).indexOf('' + i) * .12}s`;
+  return d;
+}));
+$('#chapters').append(...Array.from({ length: 28 }, (_, i) => { const d = el('i', ''); d.style.setProperty('--i', i); return d; }));
+new IntersectionObserver(([e], io) => { if (e.isIntersecting) { e.target.classList.add('in'); io.disconnect(); } }, { threshold: .6 }).observe($('#dots'));
+
+// ---- nav: the section you are in is the current word
+const links = $$('.nav a.b[href^="#"]');
+const spy = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) links.forEach(a => a.toggleAttribute('aria-current', a.hash == '#' + e.target.id));
+}), { rootMargin: '-40% 0px -55% 0px' });
+$$('main section[id]').forEach(s => spy.observe(s));
+
+$('#copy').onclick = e => navigator.clipboard.writeText($('#cmd').textContent).then(() => {
+  e.target.textContent = '[copied]'; setTimeout(() => e.target.textContent = '[copy]', 1600);
+});
+})();
+</script>
+</body>
+</html>

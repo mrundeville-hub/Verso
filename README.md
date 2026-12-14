@@ -1,49 +1,109 @@
-# Verso
+<p align="center">
+  <img src="docs/assets/icon.png" width="128" height="128" alt="Verso app icon: VER SO in bold white type on black, the left half seen through ribbed glass">
+</p>
 
-Native macOS app that turns books into local narrated audio.
+<h1 align="center">Verso</h1>
 
-## Features
+<p align="center">
+  <b>Your books, read aloud. On your Mac.</b><br>
+  Verso turns FB2, EPUB and TXT books into audiobooks with voices that run on your own machine,<br>
+  then reads them to you while the sentence being spoken moves across the page in [brackets].
+</p>
 
-- Import **FB2**, **EPUB**, and **TXT**
-- Three narration engines: **System**, **Piper**, and **Command**
-- Resumable per-chapter conversion with cancel / retry
-- Chapter playback with seek, skip, speed, and resume position
-- The spoken word is highlighted as it is read (sentence-exact with Piper and Silero, word-exact with System)
-- Listening time per month and year, a day streak, and a five-week activity grid
-- Floating **Reading Overlay** window for listening while you work
+<p align="center">
+  <a href="https://mrundeville-hub.github.io/Verso/"><b>[website]</b></a>&nbsp;&nbsp;&nbsp;
+  <a href="#build"><b>[build it]</b></a>&nbsp;&nbsp;&nbsp;
+  <a href="docs/VOICES.md"><b>[voices]</b></a>
+</p>
 
-## Voice engines
+<p align="center">
+  <img src="docs/assets/hero.svg" width="100%" alt="Animated read-along: the spoken sentence in black inside square brackets, heard text fading to grey">
+</p>
 
-| Engine | Mode | Notes |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reading-dark.png">
+  <img src="docs/assets/reading.png" width="100%" alt="Verso reading a book: the current sentence in black inside brackets, the heard part faint, a giant [pause] below">
+</picture>
+
+<br>
+
+## Read along
+
+The page you are hearing stays still while the brackets walk down it, sentence by sentence. What you have heard fades, what is coming waits in grey, and when the voice reaches the last line the next page fades in. Click any word and the audio jumps there.
+
+<p align="center">
+  <img src="docs/assets/readalong.gif" width="760" alt="A real recording of Verso: the bracket hops from sentence to sentence through a page of dialogue">
+</p>
+
+## A library made of words
+
+Every book is its title, set large and lowercase. The one you are listening to is black, the rest wait in grey until you point at them. Start typing to search. Switch to covers or Cover Flow when you would rather look than read.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/library-dark.png">
+  <img src="docs/assets/library.png" width="100%" alt="The library: giant bracketed titles, the playing book in black, a continue-listening card and a five-week dot grid on the right">
+</picture>
+
+<img src="docs/assets/covers.png" width="100%" alt="The library as a grid of covers">
+
+## Voices that live on your Mac
+
+<img src="docs/assets/voices.svg" width="100%" alt="Voice names taking turns in giant brackets: irina, denis, dmitri, ruslan, svetlana">
+
+<img src="docs/assets/voices.png" width="100%" alt="The voicing screen: giant bracketed voice names grouped by engine, each with a [preview] link">
+
+| Engine | Where it runs | Voices |
 | --- | --- | --- |
-| **System** | Offline | macOS system voices (AVSpeech) |
-| **Piper** | Offline | Local Piper neural voices (onnx) |
-| **Command** | Depends on tool | Any CLI that reads `{text_file}` and writes `{output}` — e.g. edge-tts, Silero, XTTS |
+| **Piper** | Offline, neural | Denis, Dmitri, Irina, Ruslan, or any `.onnx` voice you drop in |
+| **Silero** | Offline, neural | Through the command engine |
+| **Edge voices** | Online, via `edge-tts` | Svetlana, Dmitry |
+| **macOS** | Offline | Every system voice you have installed |
+| **Command** | Your call | Any CLI that reads `{text_file}` and writes `{output}` |
 
-Setup details and quality tradeoffs: [`docs/VOICES.md`](docs/VOICES.md).
+Preview a voice before you commit a book to it. Books are voiced chapter by chapter: the first one unlocks in moments and you can start listening while the rest are made. Stop, quit, come back, and it carries on where it left off. Setup and quality notes: [`docs/VOICES.md`](docs/VOICES.md).
 
-## Requirements
+## Keep the page beside your work
 
-- macOS 14+
-- Xcode / Swift toolchain able to build SwiftPM packages
+<table>
+  <tr>
+    <td width="42%"><img src="docs/assets/floating.png" alt="The floating reading window: a tall narrow page with the current sentence in brackets"></td>
+    <td>
+      <b>[floating window]</b> puts the page in a tall window that stays on top of other apps, with its own play, pause and skip. Read along in the corner of your screen while you work, or let it run and glance over when a line catches your ear.<br><br>
+      <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> opens and closes it.
+    </td>
+  </tr>
+</table>
+
+## Listening, counted quietly
+
+<img src="docs/assets/listening.svg" width="100%" alt="Five weeks of listening as a dot grid, a dot a day and bigger when you listened longer, with month, year and streak totals">
+
+## Everything else
+
+- **Formats:** FB2, EPUB and TXT, with covers and chapters.
+- **Where you are:** a dot for every chapter, speed from 0.75× to 2×, a sleep timer that stops after some minutes or at the end of the chapter.
+- **Private:** no account and no cloud. Books, audio and stats stay on your Mac, unless you pick the online Edge voices.
+- **Quiet layout:** hide the notes column or the sidebar and the page takes the room.
+
+| Keys | |
+| --- | --- |
+| <kbd>space</kbd> | play / pause |
+| <kbd>esc</kbd> | back to the library |
+| <kbd>⌘</kbd><kbd>1</kbd> <kbd>⌘</kbd><kbd>2</kbd> <kbd>⌘</kbd><kbd>3</kbd> | library / reading / voicing |
+| <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> | floating window |
+| <kbd>⌃</kbd><kbd>⌘</kbd><kbd>S</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>S</kbd> | hide the notes / the sidebar |
 
 ## Build
 
-```bash
-swift build
-```
-
-## Run
+Verso needs macOS 14 or later and a Swift toolchain (Xcode or the command-line tools).
 
 ```bash
-swift run ListrDesktop
+git clone https://github.com/mrundeville-hub/Verso.git
+cd Verso
+script/build_and_run.sh      # builds dist/Verso.app and opens it
 ```
 
-Or as a normal macOS `.app`:
-
-```bash
-script/build_and_run.sh
-```
+`swift build` and `swift test` work as usual. The neural voices are set up separately, see [`docs/VOICES.md`](docs/VOICES.md).
 
 ## License
 
