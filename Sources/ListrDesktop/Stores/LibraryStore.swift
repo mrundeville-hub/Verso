@@ -317,6 +317,7 @@ final class LibraryStore {
         guard force || position <= 0 || abs(position - previous) >= 30 else { return }
         books[bookIndex].chapters[chapterIndex].resumePosition = max(position, 0)
         books[bookIndex].lastPlayedAt = .now
+        books[bookIndex].lastChapterID = chapterID
         saveLibrary()
     }
 
@@ -328,8 +329,8 @@ final class LibraryStore {
         saveLibrary()
 
         while
-            let bookIndex = books.firstIndex(where: { $0.id == bookID }),
-            let chapterIndex = nextConvertibleChapterIndex(forBookAt: bookIndex)
+            var bookIndex = books.firstIndex(where: { $0.id == bookID }),
+            var chapterIndex = nextConvertibleChapterIndex(forBookAt: bookIndex)
         {
             if Task.isCancelled {
                 markConversionCancelled(forBookAt: bookIndex)
@@ -344,6 +345,13 @@ final class LibraryStore {
 
             let chapter = books[bookIndex].chapters[chapterIndex]
             var temporaryURL: URL?
+            // Voicing takes minutes, and an import or a removal meanwhile moves the book in the list:
+            // after waiting, find it again rather than trust the old place.
+            func current() -> (book: Int, chapter: Int)? {
+                guard let b = books.firstIndex(where: { $0.id == bookID }),
+                      let c = books[b].chapters.firstIndex(where: { $0.id == chapter.id }) else { return nil }
+                return (b, c)
+            }
 
             do {
                 let finalURL = try chapterAudioURL(
@@ -368,18 +376,20 @@ final class LibraryStore {
 
                 temporaryURL = finalURL
                     .deletingLastPathComponent()
-                    .appendingPathComponent(".tmp-\(finalURL.lastPathComponent)") // keeps the real extension
+                    // Unique, so a run cancelled a moment ago never deletes the file of the one after it.
+                    .appendingPathComponent(".tmp-\(UUID().uuidString)-\(finalURL.lastPathComponent)") // keeps the real extension
                 let synthesizedURL = try await ttsService.synthesize(
                     chapterText: chapter.text,
                     configuration: configuration,
                     to: temporaryURL!
                 )
 
-                if Task.isCancelled {
+                // Cancelled: cancelConversion has already put the chapters back, and a new run may own them now.
+                guard !Task.isCancelled, let now = current() else {
                     try? FileManager.default.removeItem(at: synthesizedURL)
-                    markConversionCancelled(forBookAt: bookIndex)
                     return
                 }
+                (bookIndex, chapterIndex) = now
 
                 let segments = TimingSegment.takeSidecar(for: synthesizedURL)
                 try moveAtomically(from: synthesizedURL, to: finalURL)
@@ -399,9 +409,10 @@ final class LibraryStore {
                 if let temporaryURL {
                     try? FileManager.default.removeItem(at: temporaryURL)
                 }
-                markConversionCancelled(forBookAt: bookIndex)
                 return
             } catch {
+                guard !Task.isCancelled, let now = current() else { return }
+                (bookIndex, chapterIndex) = now
                 books[bookIndex].chapters[chapterIndex].status = .failed
                 books[bookIndex].chapters[chapterIndex].lastError = error.localizedDescription
                 books[bookIndex].status = .failed

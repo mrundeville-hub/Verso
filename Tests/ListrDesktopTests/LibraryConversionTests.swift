@@ -182,6 +182,54 @@ struct LibraryConversionTests {
         #expect(store.books[0].chapters[0].resumePosition == 42.5)
     }
 
+    @Test("a book imported while a chapter is voiced does not get its audio")
+    func importDuringConversion() async throws {
+        let directory = try TemporaryDirectory()
+        let bookID = UUID()
+        let service = HookedTTSService()
+        let store = LibraryStore(
+            books: [
+                Book(id: bookID, title: "Voiced", author: "A", chapterCount: 1, duration: 0, status: .imported, progress: 0,
+                     addedAt: .now, chapters: [Chapter(id: UUID(), index: 1, title: "One", text: "Text", status: .pending, audioPath: nil, timingPath: nil)])
+            ],
+            persistence: nil,
+            ttsService: service,
+            audioRootURL: directory.url.appendingPathComponent("Audio")
+        )
+        // Lands at the top of the list, where the voiced book was, and has no chapters to write into.
+        service.whileVoicing = {
+            store.books.insert(Book(id: UUID(), title: "Imported", author: "B", chapterCount: 0, duration: 0, status: .imported, progress: 0, addedAt: .now), at: 0)
+        }
+        store.selectedBookID = bookID
+
+        await try #require(store.convertSelectedBook(configuration: .testSystem)).value
+
+        #expect(store.books[0].title == "Imported")
+        #expect(store.books[0].status == .imported)
+        #expect(store.books[1].chapters[0].status == .ready)
+    }
+
+    @Test("Play resumes the chapter listened to last, even an earlier one")
+    func resumesLastPlayedChapter() throws {
+        let directory = try TemporaryDirectory()
+        let bookID = UUID()
+        let chapters = try (1...3).map { number in
+            let audioURL = directory.url.appendingPathComponent("\(number).aiff")
+            try Data("audio".utf8).write(to: audioURL) // a ready chapter needs its file on disk
+            return Chapter(id: UUID(), index: number, title: "\(number)", text: "Text", status: .ready, audioPath: audioURL.path, timingPath: nil)
+        }
+        let store = LibraryStore(
+            books: [Book(id: bookID, title: "Book", author: "A", chapterCount: 3, duration: 0, status: .ready, progress: 1, addedAt: .now, chapters: chapters)],
+            persistence: nil,
+            ttsService: FakeTTSService()
+        )
+
+        store.updatePlaybackPosition(bookID: bookID, chapterID: chapters[2].id, position: 100, force: true)
+        store.updatePlaybackPosition(bookID: bookID, chapterID: chapters[0].id, position: 50, force: true)
+
+        #expect(store.books[0].resumeChapter?.id == chapters[0].id)
+    }
+
     @Test("regenerates existing audio with fresh timing")
     func regeneratesExistingAudio() async throws {
         let directory = try TemporaryDirectory()
@@ -465,6 +513,16 @@ private final class SlowTTSService: TTSService {
         await withCheckedContinuation { continuation in
             startedContinuation = continuation
         }
+    }
+}
+
+@MainActor
+private final class HookedTTSService: TTSService {
+    var whileVoicing: () -> Void = {}
+
+    func synthesize(chapterText: String, configuration: TTSConfiguration, to outputURL: URL) async throws -> URL {
+        whileVoicing()
+        return try await FakeTTSService().synthesize(chapterText: chapterText, configuration: configuration, to: outputURL)
     }
 }
 

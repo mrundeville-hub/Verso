@@ -22,6 +22,8 @@ struct Book: Identifiable, Hashable, Sendable, Codable {
     /// The book's own cover image, copied out of the file at import. Nil: a generated cover is drawn.
     var coverPath: String? = nil
     var lastPlayedAt: Date? = nil
+    /// The chapter listened to last, so going back to an earlier one is remembered.
+    var lastChapterID: Chapter.ID? = nil
 
     var durationLabel: String {
         let hours = Int(duration) / 3600
@@ -33,9 +35,12 @@ struct Book: Identifiable, Hashable, Sendable, Codable {
         chapters.filter(\.isReady)
     }
 
-    /// Where "Play" should start: the chapter last left mid-way, else the first playable one.
+    /// Where "Play" should start: the chapter listened to last, else the last one left mid-way
+    /// (libraries saved before lastChapterID), else the first playable one.
     var resumeChapter: Chapter? {
-        playableChapters.last { ($0.resumePosition ?? 0) > 0 } ?? playableChapters.first
+        let playable = playableChapters
+        return playable.first { $0.id == lastChapterID }
+            ?? playable.last { ($0.resumePosition ?? 0) > 0 } ?? playable.first
     }
 
     func chapter(after chapterID: Chapter.ID) -> Chapter? {

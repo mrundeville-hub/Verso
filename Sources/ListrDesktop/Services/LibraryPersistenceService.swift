@@ -69,17 +69,10 @@ struct LibraryPersistenceService: Sendable {
     }
 
     func save(_ library: PersistedLibrary) throws {
-        let directory = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        let data = try JSONEncoder.listr.encode(library)
-        let temporaryURL = directory.appending(path: ".library.json.tmp")
-        try data.write(to: temporaryURL, options: .atomic)
-
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            try FileManager.default.removeItem(at: fileURL)
-        }
-        try FileManager.default.moveItem(at: temporaryURL, to: fileURL)
+        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Written to a file of its own and renamed over the old one in one step: a quit or a second
+        // save midway never leaves the disk without a whole library.json.
+        try JSONEncoder.listr.encode(library).write(to: fileURL, options: .atomic)
     }
 }
 
