@@ -6,8 +6,7 @@ DerivedData/
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
 .netrc
-Sources/graphify-out/cache/
+graphify-out/
 /.tools/
-/graphify-out/
 /dist/
 /Resources/AppIcon.iconset/
