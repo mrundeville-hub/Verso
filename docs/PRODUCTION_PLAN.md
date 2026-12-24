@@ -18,7 +18,7 @@ Build native macOS first with SwiftUI and SwiftPM. This keeps the app light, avo
 
 ## Technology Stack
 
-- App: SwiftUI, macOS 14+, SwiftPM.
+- App: SwiftUI, macOS 15+, SwiftPM.
 - State: Observation framework for UI stores.
 - Persistence MVP: JSON app library stored in Application Support.
 - Persistence production: SQLite via GRDB or SQLite.swift after schema stabilizes.

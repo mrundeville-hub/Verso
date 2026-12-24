@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Narrate a text file with Silero v5 (Russian, offline).
+"""Narrate a text file with Silero v5.6 (Russian, offline).
 
 Usage: silero_tts.py <text_file> <output.wav> [speaker]
 Speakers: xenia (default), baya, kseniya, aidar, eugene.
@@ -11,7 +11,6 @@ import json
 import os
 import re
 import sys
-import tempfile
 import wave
 
 try:
@@ -90,26 +89,32 @@ if sys.argv[1:] == ["--check"]:
     sys.exit(0)
 
 import numpy as np
-from silero import silero_tts
+import silero
+import torch
 
 text_path, out_path = (os.path.abspath(path) for path in sys.argv[1:3])
-os.chdir(tempfile.gettempdir())  # silero drops a models list into the working directory
 speaker = sys.argv[3] if len(sys.argv) > 3 else "xenia"
 rate = 48000
 
 text = open(text_path, encoding="utf-8").read()
-loaded = silero_tts(language="ru", speaker="v5_ru")
-model = loaded[0] if isinstance(loaded, tuple) else loaded
+# Loaded by its file, not through silero_tts(): that one fetches a list of models from the network
+# first, so an "offline" voice failed without it. The first run downloads the model (148 MB).
+MODEL = "v5_6_ru.pt"
+model_path = os.path.join(os.path.dirname(silero.__file__), "model", MODEL)
+if not os.path.isfile(model_path):
+    os.makedirs(os.path.dirname(model_path), exist_ok=True)
+    torch.hub.download_url_to_file(f"https://models.silero.ai/models/tts/ru/{MODEL}", model_path, progress=False)
+model = torch.package.PackageImporter(model_path).load_pickle("tts_models", "model")
 
 # Same splitting as Listr's Piper runner: sentence ends after 30+ characters, commas and
-# dashes after 90+. Silero also refuses very long inputs, so short pieces are required here.
+# dashes after 90+, and at the end of every paragraph. Silero also refuses very long inputs, so short pieces are required here.
 spans, start = [], None
-for match in re.finditer(r'.+?(?:[.!?…,;:—–]+["»”)\]]*(?:\s+|$)|$)', text, re.S):
+for match in re.finditer(r'.+?(?:[.!?…,;:—–]+["»”)\]]*(?:\s+|$)|\n|$)', text, re.S):
     if start is None:
         start = match.start()
     length = match.end() - start
     strong = re.search(r'[.!?…]["»”)\]]*\s*$', match.group()) is not None
-    if length >= 90 or (strong and length >= 30):
+    if length >= 90 or (strong and length >= 30) or match.group().endswith("\n"):
         spans.append((start, match.end()))
         start = None
 if start is not None:

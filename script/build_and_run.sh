@@ -21,8 +21,11 @@ ICON_SRC="$ROOT_DIR/Resources/AppIcon.icns"
 
 pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 
-swift build
-BUILD_BINARY="$(swift build --show-bin-path)/$APP_NAME"
+# What leaves this Mac is optimized; the everyday build stays quick to make and to debug.
+CONFIGURATION=debug
+case "$MODE" in --dmg|dmg|--notarize|notarize) CONFIGURATION=release ;; esac
+swift build -c "$CONFIGURATION"
+BUILD_BINARY="$(swift build -c "$CONFIGURATION" --show-bin-path)/$APP_NAME"
 
 if [[ ! -f "$ICON_SRC" ]]; then
     swift "$ROOT_DIR/script/generate_app_icon.swift" \
@@ -34,6 +37,8 @@ mkdir -p "$APP_MACOS" "$APP_RESOURCES"
 cp "$BUILD_BINARY" "$APP_BINARY"
 chmod +x "$APP_BINARY"
 cp -f "$ICON_SRC" "$APP_RESOURCES/AppIcon.icns"
+mkdir -p "$APP_RESOURCES/script"
+cp "$ROOT_DIR"/script/*_tts.py "$APP_RESOURCES/script/" # the voices outside the project folder run these
 
 cat >"$INFO_PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

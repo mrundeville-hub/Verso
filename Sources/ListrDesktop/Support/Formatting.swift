@@ -1,14 +1,5 @@
 import Foundation
 
-extension DateFormatter {
-    static let listrShort: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
-}
-
 extension TimeInterval {
     var listrTimecode: String {
         guard isFinite, self > 0 else { return "00:00" }

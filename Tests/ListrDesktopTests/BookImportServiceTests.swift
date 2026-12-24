@@ -74,7 +74,7 @@ extension BookImportServiceTests {
         let book = try BookImportService().importBook(from: url)
 
         #expect(book.chapters.map(\.title) == ["Alpha", "Beta"])
-        #expect(book.chapters[0].text == "One loud word. Next line.")
+        #expect(book.chapters[0].text == "One loud word.\nNext line.")
         #expect(book.chapters.map(\.index) == [1, 2])
     }
 
@@ -131,7 +131,7 @@ extension BookImportServiceTests {
         let book = try BookImportService().importBook(from: url)
 
         #expect(book.chapters.map(\.title) == ["Beginning", "The Storm", "The Calm"])
-        #expect(book.chapters[1].text == "Wind rose. Rain fell.")
+        #expect(book.chapters[1].text == "Wind rose.\nRain fell.")
         #expect(book.coverData == Data([0xFF, 0xD8, 0xFF, 0xE0]))
     }
 
@@ -218,7 +218,113 @@ extension BookImportServiceTests {
 
         let book = try BookImportService().importBook(from: url)
 
-        #expect(book.chapters[0].text == "T «Да» — &lt;")
+        #expect(book.chapters[0].text == "T\n«Да» — &lt;")
+    }
+}
+
+extension BookImportServiceTests {
+    @Test("TXT splits at its heading lines and keeps paragraphs; its contents list is not chapters")
+    func splitsTextIntoChapters() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "book.txt")
+        try """
+        Глава 1
+        Глава 2
+
+        Вместо вступления.
+
+        Глава 1. Буря
+
+        Первый абзац.
+
+        Часть дороги он прошёл пешком.
+
+        ГЛАВА ВТОРАЯ
+
+        Другой текст.
+
+        Эпилог
+
+        Конец.
+        """.write(to: url, atomically: true, encoding: .utf8)
+
+        let chapters = try BookImportService().importBook(from: url).chapters
+
+        #expect(chapters.map(\.title) == ["Глава 2", "Глава 1. Буря", "ГЛАВА ВТОРАЯ", "Эпилог"])
+        #expect(chapters[1].text == "Глава 1. Буря\nПервый абзац.\nЧасть дороги он прошёл пешком.")
+        #expect(chapters.map(\.index) == [1, 2, 3, 4])
+    }
+
+    @Test("TXT wrapped at a fixed width gets its paragraphs back")
+    func unwrapsText() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "wrapped.txt")
+        try """
+        The first paragraph is long enough to have been wrapped by the program
+        that made the file, so it goes on here and it only ends on this line.
+
+        The second paragraph is just as long and was wrapped in the same place,
+        which must not leave a break in the middle of the sentence.
+        """.write(to: url, atomically: true, encoding: .utf8)
+
+        let text = try BookImportService().importBook(from: url).chapters[0].text
+
+        #expect(text.components(separatedBy: "\n").count == 2)
+        #expect(text.contains("by the program that made the file"))
+    }
+
+    @Test("a chapter too long for one audio file is cut between paragraphs, losing nothing")
+    func cutsLongChapters() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "long.txt")
+        let source = (1...4000).map { "Paragraph number \($0) of a book without any chapters." }.joined(separator: "\n")
+        try source.write(to: url, atomically: true, encoding: .utf8)
+
+        let chapters = try BookImportService().importBook(from: url).chapters
+
+        #expect(chapters.map(\.title) == ["Chapter 1", "Chapter 1 · 2", "Chapter 1 · 3"])
+        #expect(chapters.allSatisfy { $0.text.count <= 80_000 && $0.text.hasPrefix("Paragraph") })
+        #expect(chapters.map(\.text).joined(separator: "\n") == source)
+    }
+
+    @Test("EPUB in one file is cut where its contents point, and typographic entities are read")
+    func splitsSingleFileEPUB() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "single.epub")
+        let archive = try Archive(url: url, accessMode: .create)
+        try archive.addData("META-INF/container.xml", #"<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>"#)
+        try archive.addData("c.opf", """
+        <package><manifest><item id="n" href="t.ncx" media-type="application/x-dtbncx+xml"/><item id="a" href="a.xhtml"/></manifest>
+        <spine toc="n"><itemref idref="a"/></spine></package>
+        """)
+        try archive.addData("t.ncx", "<ncx><navMap>" + ["One", "Two", "Three"].map {
+            "<navPoint><navLabel><text>\($0)</text></navLabel><content src=\"a.xhtml#\($0)\"/></navPoint>"
+        }.joined() + "</navMap></ncx>")
+        try archive.addData("a.xhtml", """
+        <html><body><p>Dedication.</p><h2 id="One">One</h2><p>Don&rsquo;t.</p><div><h2 id='Two'>Two</h2><p>Caf&eacute;.</p></div>
+        <h2><a name="Three"></a>Three</h2><p>* * *</p><p>&ldquo;Hi&rdquo;<br/>there</p></body></html>
+        """)
+
+        let chapters = try BookImportService().importBook(from: url).chapters
+
+        #expect(chapters.map(\.title) == ["Beginning", "One", "Two", "Three"])
+        #expect(chapters.map(\.text) == ["Dedication.", "One\nDon’t.", "Two\nCafé.", "Three\n* * *\n“Hi”\nthere"])
+    }
+
+    @Test("FB2 with HTML entities and bare ampersands imports, in Windows-1251 too")
+    func importsFB2WithHTMLEntities() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "entities.fb2")
+        let source = """
+        <?xml version="1.0" encoding="windows-1251"?>
+        <FictionBook><body><section><title><p>Раз</p></title><p>При&nbsp;вет &mdash; Смит & Ко &amp; я&hellip; &unknown;</p></section>
+        <section><p>* * *</p></section></body></FictionBook>
+        """
+        try #require(source.data(using: .windowsCP1251)).write(to: url)
+
+        let chapters = try BookImportService().importBook(from: url).chapters
+
+        #expect(chapters.map(\.text) == ["При вет — Смит & Ко & я… &unknown;"]) // and "* * *" is no chapter
     }
 }
 

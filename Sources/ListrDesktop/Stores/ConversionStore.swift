@@ -45,7 +45,8 @@ final class ConversionStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        selectedEngine = VoiceEngine(rawValue: defaults.string(forKey: Keys.selectedEngine) ?? "") ?? .system
+        let savedEngine = VoiceEngine(rawValue: defaults.string(forKey: Keys.selectedEngine) ?? "")
+        selectedEngine = savedEngine ?? .system
         selectedSystemVoiceIdentifier = defaults.string(forKey: Keys.selectedSystemVoiceIdentifier) ?? ""
         piperExecutablePath = defaults.string(forKey: Keys.piperExecutablePath) ?? Self.defaultPiperExecutablePath
         piperModelPath = defaults.string(forKey: Keys.piperModelPath) ?? Self.defaultPiperModelPath
@@ -56,6 +57,16 @@ final class ConversionStore {
         customCommand = defaults.string(forKey: Keys.customCommand) ?? ""
         customOutputExtension = defaults.string(forKey: Keys.customOutputExtension) ?? "wav"
 
+        if savedEngine == nil {
+            // Nothing chosen yet: the best Russian voice installed here, the macOS one last.
+            if customCommand.isEmpty, let silero = CommandPreset.silero.first {
+                customCommand = silero.command
+                customOutputExtension = silero.fileExtension
+                selectedEngine = .custom
+            } else if isPiperReady {
+                selectedEngine = .piper
+            }
+        }
         if !availableEngines.contains(selectedEngine) {
             selectedEngine = .system
         }
@@ -72,13 +83,6 @@ final class ConversionStore {
 
     var russianSystemVoices: [SystemVoiceOption] {
         installedSystemVoices.filter { $0.language.lowercased().hasPrefix("ru") }
-    }
-
-    var selectedVoiceTitle: String {
-        guard !selectedSystemVoiceIdentifier.isEmpty else {
-            return russianSystemVoices.first?.displayName ?? "Auto"
-        }
-        return installedSystemVoices.first { $0.id == selectedSystemVoiceIdentifier }?.displayName ?? "Missing voice"
     }
 
     var isPiperReady: Bool {
@@ -130,11 +134,6 @@ final class ConversionStore {
             .sorted { $0.name < $1.name }
     }
 
-    var selectedPiperVoiceName: String {
-        guard !piperModelPath.isEmpty else { return "No voice selected" }
-        return URL(fileURLWithPath: piperModelPath).deletingPathExtension().lastPathComponent
-    }
-
     func selectPiperVoice(_ voice: PiperVoiceOption) {
         piperModelPath = voice.id
         piperConfigPath = voice.configPath
@@ -174,16 +173,21 @@ final class ConversionStore {
         defaultProjectRoot.appendingPathComponent(".tools/piper-voices").path
     }
 
+    /// The folder with `.tools`, where the neural voices are installed: the project the app was
+    /// built in, also after the app is moved to /Applications. On a Mac without the project it is
+    /// ~/Library/Application Support/ListrDesktop.
     static var defaultProjectRoot: URL {
-        let bundleURL = Bundle.main.bundleURL
-        if bundleURL.pathExtension == "app" {
-            let candidate = bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-            if FileManager.default.fileExists(atPath: candidate.appendingPathComponent("Package.swift").path) {
-                return candidate
-            }
+        let files = FileManager.default
+        let besideApp = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        let working = URL(fileURLWithPath: files.currentDirectoryPath)
+        if let project = [besideApp, working].first(where: { files.fileExists(atPath: $0.appendingPathComponent("Package.swift").path) }) {
+            UserDefaults.standard.set(project.path, forKey: Keys.projectRoot)
+            return project
         }
-
-        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        if let saved = UserDefaults.standard.string(forKey: Keys.projectRoot), files.fileExists(atPath: saved + "/.tools") {
+            return URL(fileURLWithPath: saved)
+        }
+        return files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ListrDesktop")
     }
 }
 
@@ -222,6 +226,7 @@ private enum Keys {
     static let piperModelPath = "conversion.piperModelPath"
     static let piperConfigPath = "conversion.piperConfigPath"
     static let speed = "conversion.speed"
+    static let projectRoot = "tools.projectRoot"
     static let customCommand = "conversion.customCommand"
     static let customOutputExtension = "conversion.customOutputExtension"
     static let piperVoicesDirectory = "conversion.piperVoicesDirectory"

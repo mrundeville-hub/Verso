@@ -1,12 +1,17 @@
 # Voices
 
-## Why the default sounds bad
+## Which voice you start with
 
-The `System` engine uses macOS speech voices. The only Russian voice installed by default is
-**Milena (Compact)** — Apple's lowest quality tier, and the reason existing chapters sound rough.
-Chapter files ending in `.aiff` were produced by it.
+Until you choose one, Verso takes the best Russian voice it finds installed: Silero, then Piper,
+then macOS. The only Russian voice macOS ships with is **Milena (Compact)**, Apple's lowest
+quality tier, so if books sound rough, that is the one reading. Three ways out, cheapest first.
 
-Three ways out, cheapest first.
+The neural voices live in a `.tools/` folder: in the project the app was built from, or, on a Mac
+without the project, in `~/Library/Application Support/ListrDesktop/.tools/`. Run the commands
+below from the folder that holds `.tools/`.
+
+Whatever the engine writes, WAV and AIFF are kept as AAC (`.m4a`, about 30 MB an hour instead of
+350). Commands that write `mp3` or `m4a` keep their own file.
 
 ## 1. Better system voice (no tooling)
 
@@ -45,10 +50,9 @@ Settings → Command engine runs a shell command per chapter:
 - `{text_file}` — path to a UTF-8 file holding the chapter text
 - `{output}` — path the command must write audio to
 
-Set **Output format** to the container the command writes (`wav`, `mp3`, `m4a`…), since that
-determines the chapter file name. The chapter text is passed as a file, never on the command line.
+Set **Output format** to the container the command writes (`wav`, `mp3`, `m4a`…). The chapter text is passed as a file, never on the command line.
 
-### edge-tts — best Russian quality, needs network
+### edge-tts — natural Russian, needs network, unreliable
 
 Microsoft's neural voices. Two presets are one click away in Settings.
 
@@ -64,13 +68,14 @@ Output format: `mp3`. Voices: `ru-RU-SvetlanaNeural` (female), `ru-RU-DmitryNeur
 This is a cloud call — the only engine here that leaves the machine.
 
 Needs edge-tts **7.3.1 or newer**: older versions are rejected by Microsoft with `403`
-(`pip install -U edge-tts`). It is an unofficial endpoint, so a chapter can occasionally fail with
-"No audio was received" — press **Convert** again and it resumes from that chapter.
+(`pip install -U edge-tts`). It is an unofficial endpoint that often drops requests with
+"No audio was received". Verso tries a chapter five times before marking it failed and moving on;
+press **Convert** again to retry the failed ones.
 
-### Silero v5 — best offline quality for Russian
+### Silero v5.6 — best choice for Russian books
 
-Built for Russian; the v5 models place stress and resolve homographs by themselves.
-Non-commercial license. Latin-script words (English names, titles) are skipped, not read.
+Built for Russian; it places stress and resolves homographs by itself: 34 of 40 test phrases like
+«замок закрыт на замок» right, against 22 for Piper. Non-commercial license. Latin-script words (English names, titles) are skipped, not read.
 
 ```bash
 uv venv --python 3.12 .tools/silero-venv
@@ -83,7 +88,8 @@ Once that folder exists, the Silero voices appear in Settings → **Voice**. The
 .tools/silero-venv/bin/python script/silero_tts.py {text_file} {output} xenia
 ```
 
-Output format: `wav`. Other speakers: `baya`, `kseniya`, `aidar`. The first run downloads the model.
+Output format: `wav`. Other speakers: `baya`, `kseniya`, `aidar`. The first run downloads the model (148 MB);
+after that it needs no network.
 
 ### Qwen3-TTS — most natural offline voice, Apple silicon only
 
@@ -122,7 +128,7 @@ The highlight follows timings saved next to each chapter's audio:
 | Engine | Timing | How |
 | --- | --- | --- |
 | System | exact per word | the voice reports where every word starts |
-| Piper | exact per sentence or clause | Listr synthesizes piece by piece through Piper's Python API |
+| Piper | exact per sentence or clause | Verso synthesizes piece by piece through Piper's Python API |
 | Silero and Qwen3-TTS presets | exact per sentence or clause | the scripts write `{output}.segments.json` |
 | Other commands | estimated | spread over the whole chapter by word length and punctuation |
 
@@ -134,4 +140,4 @@ Chapters converted before this existed keep their estimated timings until you **
 
 Settings → **Preview voice** synthesizes one sentence with the current engine and plays it. Use it
 to A/B voices before committing to a long book. Converting a book with a different engine means
-**Regenerate** on the player bar, which deletes existing audio and rebuilds it.
+**Regenerate** on the player bar. Each chapter keeps its old audio until the new one is ready.

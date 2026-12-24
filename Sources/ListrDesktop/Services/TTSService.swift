@@ -3,21 +3,25 @@ import Foundation
 import os
 
 enum TTSError: LocalizedError {
-    case unsupportedEngine(VoiceEngine)
-    case couldNotStart
     case missingRussianVoice
     case missingPiperRuntime
     case missingCommand
     case synthesisFailed
     case commandFailed(status: Int32, message: String)
     case emptyOutput
+    case unreadableOutput
+
+    /// Every chapter would fail the same way until the settings change.
+    var isSetupProblem: Bool {
+        switch self {
+        case .missingRussianVoice, .missingPiperRuntime, .missingCommand: true
+        case .commandFailed(let status, _): status == 126 || status == 127 // the shell found no such program
+        default: false
+        }
+    }
 
     var errorDescription: String? {
         switch self {
-        case .unsupportedEngine(let engine):
-            "\(engine.title) synthesis is not implemented yet."
-        case .couldNotStart:
-            "System speech synthesis could not start."
         case .missingRussianVoice:
             "No Russian system voice is installed. Install a ru-RU voice in macOS System Settings."
         case .missingPiperRuntime:
@@ -32,6 +36,8 @@ enum TTSError: LocalizedError {
                 : "The synthesis command failed (code \(status)): \(message)"
         case .emptyOutput:
             "The synthesis command finished but produced no audio."
+        case .unreadableOutput:
+            "The synthesis command wrote a file that is not audio in the format chosen in Settings."
         }
     }
 }
@@ -46,8 +52,14 @@ struct TTSConfiguration: Sendable, Equatable {
     var customCommand: String = ""
     var customOutputExtension: String = "wav"
 
-    /// Container format each engine writes, used to name the chapter file on disk.
+    /// What a chapter is kept as. Uncompressed speech (350 MB an hour) becomes AAC, a tenth of
+    /// the size; a command that writes a compressed format keeps it.
     var outputFileExtension: String {
+        ["wav", "aiff", "aif", "caf"].contains(engineFileExtension.lowercased()) ? "m4a" : engineFileExtension
+    }
+
+    /// Container format the engine itself writes.
+    var engineFileExtension: String {
         switch engine {
         case .system: "aiff"
         case .piper: "wav"
@@ -68,6 +80,43 @@ protocol TTSService {
 @MainActor
 struct SystemTTSService: TTSService {
     func synthesize(chapterText: String, configuration: TTSConfiguration, to outputURL: URL) async throws -> URL {
+        let engineExtension = configuration.engineFileExtension
+        guard outputURL.pathExtension == "m4a", engineExtension != "m4a" else {
+            return try await synthesizeUncompressed(chapterText: chapterText, configuration: configuration, to: outputURL)
+        }
+
+        let rawURL = outputURL.deletingPathExtension().appendingPathExtension(engineExtension)
+        defer {
+            try? FileManager.default.removeItem(at: rawURL)
+            try? FileManager.default.removeItem(at: TimingSegment.sidecarURL(for: rawURL))
+        }
+        _ = try await synthesizeUncompressed(chapterText: chapterText, configuration: configuration, to: rawURL)
+        try await Task.detached(priority: .userInitiated) { try Self.compress(rawURL, to: outputURL) }.value
+        try? FileManager.default.moveItem(at: TimingSegment.sidecarURL(for: rawURL), to: TimingSegment.sidecarURL(for: outputURL))
+        return outputURL
+    }
+
+    /// AAC at 64 kbit/s a channel: transparent for speech.
+    nonisolated private static func compress(_ sourceURL: URL, to outputURL: URL) throws {
+        guard let source = try? AVAudioFile(forReading: sourceURL) else { throw TTSError.unreadableOutput }
+        guard source.length > 0 else { throw TTSError.emptyOutput }
+        let format = source.processingFormat
+        let output = try AVAudioFile(forWriting: outputURL, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+            AVEncoderBitRateKey: 64_000 * Int(format.channelCount)
+        ])
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65_536) else { throw TTSError.synthesisFailed }
+        while source.framePosition < source.length {
+            try source.read(into: buffer)
+            guard buffer.frameLength > 0 else { break }
+            try output.write(from: buffer)
+        }
+        output.close()
+    }
+
+    private func synthesizeUncompressed(chapterText: String, configuration: TTSConfiguration, to outputURL: URL) async throws -> URL {
         switch configuration.engine {
         case .system:
             return try await synthesizeWithSystemVoice(
@@ -145,14 +194,23 @@ struct SystemTTSService: TTSService {
         let template = configuration.customCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !template.isEmpty else { throw TTSError.missingCommand }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.environment = Self.environmentWithCommonToolPaths()
-        return try await run(process, chapterText: chapterText, to: outputURL) { textURL in
-            process.standardInput = FileHandle.nullDevice
-            process.arguments = ["-c", template
-                .replacingOccurrences(of: "{text_file}", with: Self.shellQuoted(textURL.path))
-                .replacingOccurrences(of: "{output}", with: Self.shellQuoted(outputURL.path))]
+        // Microsoft's free endpoint drops about every other request; the next one usually goes through.
+        var retries = template.contains("edge-tts") ? 4 : 0
+        while true {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.environment = Self.environmentWithCommonToolPaths()
+            do {
+                return try await run(process, chapterText: chapterText, to: outputURL) { textURL in
+                    process.standardInput = FileHandle.nullDevice
+                    process.arguments = ["-c", template
+                        .replacingOccurrences(of: "{text_file}", with: Self.shellQuoted(textURL.path))
+                        .replacingOccurrences(of: "{output}", with: Self.shellQuoted(outputURL.path))]
+                }
+            } catch let error as TTSError where retries > 0 && !error.isSetupProblem {
+                retries -= 1
+                try await Task.sleep(for: .seconds(1))
+            }
         }
     }
 
@@ -164,6 +222,7 @@ struct SystemTTSService: TTSService {
         to outputURL: URL,
         configure: (URL) throws -> Void
     ) async throws -> URL {
+        try Task.checkCancellation()
         try? FileManager.default.removeItem(at: outputURL)
         try FileManager.default.createDirectory(
             at: outputURL.deletingLastPathComponent(),
@@ -188,8 +247,6 @@ struct SystemTTSService: TTSService {
                 return (process.terminationStatus, errorData)
             }.value
         } onCancel: {
-            // ponytail: kills the direct child only; a command that forks its own children
-            // (e.g. `a && b`) keeps the last one running until it exits by itself.
             if process.isRunning { process.terminate() }
         }
 
@@ -216,14 +273,14 @@ struct SystemTTSService: TTSService {
 
     # Split after punctuation that is followed by a space: at sentence ends once a piece has
     # 30+ characters (so "т. е." and initials stay attached), at commas and dashes once it has
-    # 90+, so a long sentence still gives several exact anchors.
+    # 90+, so a long sentence still gives several exact anchors. A paragraph always ends a piece.
     spans, start = [], None
-    for match in re.finditer(r'.+?(?:[.!?…,;:—–]+["»”)\]]*(?:\s+|$)|$)', text, re.S):
+    for match in re.finditer(r'.+?(?:[.!?…,;:—–]+["»”)\]]*(?:\s+|$)|\n|$)', text, re.S):
         if start is None:
             start = match.start()
         length = match.end() - start
         strong = re.search(r'[.!?…]["»”)\]]*\s*$', match.group()) is not None
-        if length >= 90 or (strong and length >= 30):
+        if length >= 90 or (strong and length >= 30) or match.group().endswith("\n"):
             spans.append((start, match.end()))
             start = None
     if start is not None:
@@ -237,6 +294,8 @@ struct SystemTTSService: TTSService {
         for a, b in spans:
             offset += utf16(text[previous:a])
             previous = a
+            if not re.search(r"\w", text[a:b]):
+                continue  # Piper reads "* * *" out as asterisks
             written = 0
             for chunk in voice.synthesize(text[a:b]):
                 if rate is None:
@@ -314,7 +373,11 @@ private final class SpeechSynthesisCoordinator: NSObject, AVSpeechSynthesizerDel
     }
 
     func synthesize(_ text: String) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
+        let voice = Self.voice(for: text, preferredIdentifier: voiceIdentifier)
+        // Without one, macOS would read Russian with an English voice.
+        if voice == nil, text.listrLooksRussian { throw TTSError.missingRussianVoice }
+
+        return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
 
             let synthesizer = AVSpeechSynthesizer()
@@ -322,7 +385,7 @@ private final class SpeechSynthesisCoordinator: NSObject, AVSpeechSynthesizerDel
             self.synthesizer = synthesizer
 
             let utterance = AVSpeechUtterance(string: text)
-            utterance.voice = Self.voice(for: text, preferredIdentifier: voiceIdentifier)
+            utterance.voice = voice
             utterance.rate = AVSpeechUtteranceDefaultSpeechRate
             let markers = markers
             synthesizer.write(utterance, toBufferCallback: { [weak self] buffer in
@@ -341,8 +404,8 @@ private final class SpeechSynthesisCoordinator: NSObject, AVSpeechSynthesizerDel
     }
 
     private static func voice(for text: String, preferredIdentifier: String?) -> AVSpeechSynthesisVoice? {
-        if let preferredIdentifier, !preferredIdentifier.isEmpty {
-            return AVSpeechSynthesisVoice(identifier: preferredIdentifier)
+        if let preferredIdentifier, let voice = AVSpeechSynthesisVoice(identifier: preferredIdentifier) {
+            return voice
         }
 
         if text.listrLooksRussian {

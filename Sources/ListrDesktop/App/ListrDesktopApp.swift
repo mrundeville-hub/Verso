@@ -2,14 +2,48 @@ import SwiftUI
 
 @main
 struct ListrDesktopApp: App {
-    @State private var libraryStore = LibraryStore()
-    @State private var conversionStore = ConversionStore()
-    @State private var playbackStore = PlaybackStore()
+    @State private var libraryStore: LibraryStore
+    @State private var conversionStore: ConversionStore
+    @State private var playbackStore: PlaybackStore
     @State private var overlayStore = OverlayStore()
-    @State private var statsStore = ListeningStatsStore()
+    @State private var statsStore: ListeningStatsStore
     @State private var overlayWindowController = OverlayWindowController()
     @AppStorage(PageColumns.notesKey) private var showsNotes = true
     @AppStorage(PageColumns.sidebarKey) private var showsSidebar = true
+
+    // Wired here and not in a view: playback goes on with the window closed, and so must saving.
+    init() {
+        let library = LibraryStore(), conversion = ConversionStore(), playback = PlaybackStore(), stats = ListeningStatsStore()
+        _libraryStore = State(initialValue: library)
+        _conversionStore = State(initialValue: conversion)
+        _playbackStore = State(initialValue: playback)
+        _statsStore = State(initialValue: stats)
+
+        playback.onListened = { stats.add($0) }
+        playback.onPosition = { bookID, chapterID, position, force in
+            library.updatePlaybackPosition(bookID: bookID, chapterID: chapterID, position: position, force: force)
+        }
+        playback.onChapterFinished = { bookID, chapterID in
+            // Finished chapter restarts from the top next time.
+            library.updatePlaybackPosition(bookID: bookID, chapterID: chapterID, position: 0)
+            guard let next = library.books.first(where: { $0.id == bookID })?.chapter(after: chapterID) else { return }
+            playback.play(bookID: bookID, chapter: next, speed: conversion.speed)
+        }
+        playback.onSkipChapter = { direction in
+            guard
+                let chapterID = playback.currentChapterID,
+                let book = library.books.first(where: { $0.id == playback.currentBookID }),
+                let chapter = direction > 0 ? book.chapter(after: chapterID) : book.chapter(before: chapterID)
+            else { return }
+            playback.play(bookID: book.id, chapter: chapter, speed: conversion.speed)
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                playback.stop()
+                library.prepareToQuit()
+            }
+        }
+    }
 
     var body: some Scene {
         WindowGroup("Verso", id: "main") {
@@ -21,18 +55,6 @@ struct ListrDesktopApp: App {
                 .environment(statsStore)
                 .frame(minWidth: 760, minHeight: 520)
                 .onAppear {
-                    playbackStore.onListened = { statsStore.add($0) }
-                    playbackStore.onChapterFinished = { bookID, chapterID in
-                        autoAdvance(bookID: bookID, finishedChapterID: chapterID)
-                    }
-                    playbackStore.onSkipChapter = { direction in
-                        guard
-                            let chapterID = playbackStore.currentChapterID,
-                            let book = libraryStore.books.first(where: { $0.id == playbackStore.currentBookID }),
-                            let chapter = direction > 0 ? book.chapter(after: chapterID) : book.chapter(before: chapterID)
-                        else { return }
-                        playbackStore.play(bookID: book.id, chapter: chapter, speed: conversionStore.speed)
-                    }
                     if overlayStore.isPresented {
                         presentOverlay()
                     }
@@ -79,15 +101,5 @@ struct ListrDesktopApp: App {
             libraryStore: libraryStore,
             conversionStore: conversionStore
         )
-    }
-
-    private func autoAdvance(bookID: Book.ID, finishedChapterID: Chapter.ID) {
-        guard let book = libraryStore.books.first(where: { $0.id == bookID }) else { return }
-
-        // Finished chapter restarts from the top next time.
-        libraryStore.updatePlaybackPosition(bookID: bookID, chapterID: finishedChapterID, position: 0)
-
-        guard let next = book.chapter(after: finishedChapterID) else { return }
-        playbackStore.play(bookID: bookID, chapter: next, speed: conversionStore.speed)
     }
 }

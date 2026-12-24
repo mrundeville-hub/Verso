@@ -115,7 +115,7 @@ enum ChapterTimingBuilder {
 
     // ponytail: fixed guesses in "letters' worth of time"; only matters for estimated stretches.
     private static func pauseWeight(after gap: String) -> Double {
-        if gap.contains(where: { ".!?…".contains($0) }) { return 7 }
+        if gap.contains(where: { ".!?…\n".contains($0) }) { return 7 }
         if gap.contains(where: { ",;:—–".contains($0) }) { return 3 }
         return 0
     }

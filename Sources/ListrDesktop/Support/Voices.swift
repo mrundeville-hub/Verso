@@ -97,8 +97,10 @@ struct CommandPreset: Identifiable {
     private static func local(venv: String, script: String, voices: [(id: String, name: String)]) -> [CommandPreset] {
         let root = ConversionStore.defaultProjectRoot
         let python = root.appendingPathComponent(".tools/\(venv)/bin/python").path
-        let script = root.appendingPathComponent("script/\(script)").path
-        guard FileManager.default.isExecutableFile(atPath: python), FileManager.default.fileExists(atPath: script) else {
+        // The scripts sit in the project, and a copy travels inside the app.
+        let script = [root, Bundle.main.resourceURL].compactMap { $0?.appendingPathComponent("script/\(script)").path }
+            .first { FileManager.default.fileExists(atPath: $0) } ?? ""
+        guard FileManager.default.isExecutableFile(atPath: python), !script.isEmpty else {
             return []
         }
         return voices.map { voice in
@@ -120,13 +122,12 @@ struct CommandPreset: Identifiable {
         )
     }
 
+    static let silero = local(venv: "silero-venv", script: "silero_tts.py", voices: [
+        ("xenia", "Xenia"), ("baya", "Baya"), ("kseniya", "Kseniya"), ("eugene", "Eugene"), ("aidar", "Aidar")
+    ])
+
     static let groups: [Group] = [
-        Group(
-            title: "Silero v5 — offline, best Russian",
-            presets: local(venv: "silero-venv", script: "silero_tts.py", voices: [
-                ("xenia", "Xenia"), ("baya", "Baya"), ("kseniya", "Kseniya"), ("eugene", "Eugene"), ("aidar", "Aidar")
-            ])
-        ),
+        Group(title: "Silero v5 — offline, best Russian", presets: silero),
         Group(
             title: "Qwen3-TTS — offline, most natural, slow",
             presets: local(venv: "mlx-venv", script: "qwen_tts.py", voices: [

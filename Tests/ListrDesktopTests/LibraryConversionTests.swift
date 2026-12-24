@@ -346,7 +346,7 @@ struct LibraryConversionTests {
             customOutputExtension: "wav"
         )
 
-        #expect(configuration.outputFileExtension == "wav")
+        #expect(configuration.outputFileExtension == "m4a") // kept compressed; written here as the command leaves it
 
         let producedURL = try await SystemTTSService().synthesize(
             chapterText: "Утро было ясное, и город просыпался медленно.",

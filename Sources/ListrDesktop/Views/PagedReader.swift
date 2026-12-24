@@ -78,19 +78,29 @@ enum ReaderPages {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
         style.lineBreakStrategy = .standard
-        let storage = NSTextStorage(string: text, attributes: [.font: font, .paragraphStyle: style])
-        let layout = NSLayoutManager()
-        storage.addLayoutManager(layout)
-
-        let string = storage.string as NSString
+        let string = text as NSString
         var pages: [NSRange] = []
         var location = 0
+        // Each page is laid out from a stretch of text a little longer than itself. One layout for the
+        // whole chapter slows down with every page: a long chapter froze the window for seconds.
+        var reach = 4000
         while location < string.length {
+            let stretch = string.rangeOfComposedCharacterSequences(
+                for: NSRange(location: location, length: min(reach, string.length - location))
+            )
+            let storage = NSTextStorage(string: string.substring(with: stretch), attributes: [.font: font, .paragraphStyle: style])
+            let layout = NSLayoutManager()
+            storage.addLayoutManager(layout)
             let container = NSTextContainer(size: size)
             container.lineFragmentPadding = 0
             layout.addTextContainer(container)
-            let page = layout.characterRange(forGlyphRange: layout.glyphRange(for: container), actualGlyphRange: nil)
+            var page = layout.characterRange(forGlyphRange: layout.glyphRange(for: container), actualGlyphRange: nil)
             guard page.length > 0 else { break } // too small for even one line
+            if page.length == stretch.length, NSMaxRange(stretch) < string.length {
+                reach *= 2 // the page has room for more than it was given
+                continue
+            }
+            page.location += location
 
             var start = page.location
             while start < NSMaxRange(page), CharacterSet.whitespacesAndNewlines.contains(UnicodeScalar(string.character(at: start)) ?? " ") {

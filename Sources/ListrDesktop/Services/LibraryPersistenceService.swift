@@ -68,6 +68,33 @@ struct LibraryPersistenceService: Sendable {
         return persisted
     }
 
+    /// `load`, keeping a copy of every library that opened, and falling back on that copy when the
+    /// file turns out damaged. The damaged file is renamed, never overwritten. `notice` is what the
+    /// user should know about it. Throws, touching nothing, when the file is a newer version's or
+    /// cannot be read at all.
+    func loadOrRecover() throws -> (library: PersistedLibrary, notice: String?) {
+        let folder = fileURL.deletingLastPathComponent()
+        let backupURL = folder.appending(path: "library.backup.json")
+        do {
+            let library = try load()
+            if !library.books.isEmpty {
+                try? FileManager.default.removeItem(at: backupURL)
+                try? FileManager.default.copyItem(at: fileURL, to: backupURL) // a clone on APFS: takes no time or space
+            }
+            return (library, nil)
+        } catch let damage as DecodingError {
+            let damagedURL = folder.appending(path: "library.damaged-\(Int(Date().timeIntervalSince1970)).json")
+            try FileManager.default.moveItem(at: fileURL, to: damagedURL)
+            let kept = "The damaged file is kept as \(damagedURL.lastPathComponent)."
+
+            guard let library = try? LibraryPersistenceService(fileURL: backupURL).load(), !library.books.isEmpty else {
+                return (PersistedLibrary(books: [], selectedBookID: nil), "The library file is damaged and has no backup yet. \(kept) \(damage.localizedDescription)")
+            }
+            try FileManager.default.copyItem(at: backupURL, to: fileURL)
+            return (library, "The library file was damaged, so it was restored from the copy made at the last launch. \(kept)")
+        }
+    }
+
     func save(_ library: PersistedLibrary) throws {
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Written to a file of its own and renamed over the old one in one step: a quit or a second

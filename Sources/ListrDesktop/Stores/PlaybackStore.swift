@@ -40,6 +40,9 @@ final class PlaybackStore {
     @ObservationIgnored var onChapterFinished: ((Book.ID, Chapter.ID) -> Void)?
     /// Called while audio is playing with the real seconds that just passed; feeds the stats.
     @ObservationIgnored var onListened: ((TimeInterval) -> Void)?
+    /// Called as the position moves, ten times a second; `true` when it should be kept at once
+    /// (started, paused, left for another chapter).
+    @ObservationIgnored var onPosition: ((Book.ID, Chapter.ID, TimeInterval, Bool) -> Void)?
     /// Called by the keyboard / headphone "next" (+1) and "previous" (-1) keys.
     @ObservationIgnored var onSkipChapter: ((Int) -> Void)?
     @ObservationIgnored private var lastTick = Date()
@@ -48,6 +51,8 @@ final class PlaybackStore {
     @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var currentTiming: ChapterTiming?
     @ObservationIgnored private let playerDelegate = PlayerFinishDelegate()
+    /// The sleep timer stopped at the end of the chapter: [play] goes on to the next one.
+    @ObservationIgnored private var isWaitingAtChapterEnd = false
 
     init() {
         connectMediaKeys()
@@ -87,8 +92,13 @@ final class PlaybackStore {
 
         do {
             if currentChapterID != chapter.id {
+                let newPlayer = try AVAudioPlayer(contentsOf: audioURL)
+                // Keep the spot in the chapter being left; one that has just ended starts over next time.
+                if elapsed < duration { reportPosition(force: true) }
                 stopProgressUpdates()
-                player = try AVAudioPlayer(contentsOf: audioURL)
+                player?.stop()
+                player = newPlayer
+                isWaitingAtChapterEnd = false
                 playerDelegate.onFinish = { [weak self] in
                     Task { @MainActor in self?.handleChapterFinished() }
                 }
@@ -111,6 +121,7 @@ final class PlaybackStore {
             playbackError = nil
             startProgressUpdates()
             publishNowPlaying()
+            reportPosition(force: true)
         } catch {
             playbackError = PlaybackError.couldNotLoadAudio.localizedDescription
         }
@@ -127,15 +138,22 @@ final class PlaybackStore {
 
     func togglePlayPause() {
         guard let player else { return }
+        if isWaitingAtChapterEnd, let bookID = currentBookID, let chapterID = currentChapterID {
+            isWaitingAtChapterEnd = false
+            onChapterFinished?(bookID, chapterID)
+            if currentChapterID != chapterID { return } // the next chapter is playing
+        }
         if player.isPlaying {
             player.pause()
             isPlaying = false
+            elapsed = player.currentTime
         } else {
             player.play()
             isPlaying = true
             startProgressUpdates()
         }
         publishNowPlaying()
+        reportPosition(force: true)
     }
 
     func stop() {
@@ -143,6 +161,12 @@ final class PlaybackStore {
         isPlaying = false
         stopProgressUpdates()
         publishNowPlaying()
+        reportPosition(force: true)
+    }
+
+    private func reportPosition(force: Bool = false) {
+        guard let currentBookID, let currentChapterID else { return }
+        onPosition?(currentBookID, currentChapterID, elapsed, force)
     }
 
     /// Drops the loaded chapter entirely — used when its audio is about to be deleted.
@@ -150,6 +174,7 @@ final class PlaybackStore {
         stop()
         player = nil
         currentTiming = nil
+        isWaitingAtChapterEnd = false
         currentBookID = nil
         currentChapterID = nil
         currentTitle = ""
@@ -163,6 +188,7 @@ final class PlaybackStore {
     func seek(to progress: Double) {
         guard let player else { return }
         let clampedProgress = min(max(progress, 0), 1)
+        isWaitingAtChapterEnd = false
         player.currentTime = duration * clampedProgress
         elapsed = player.currentTime
         publishNowPlaying()
@@ -175,7 +201,9 @@ final class PlaybackStore {
 
     func skip(seconds: TimeInterval) {
         guard let player else { return }
-        player.currentTime = min(max(player.currentTime + seconds, 0), duration)
+        // At the end of a chapter the player has already rewound itself; the listener has not.
+        player.currentTime = min(max((isWaitingAtChapterEnd ? duration : player.currentTime) + seconds, 0), duration)
+        isWaitingAtChapterEnd = false
         elapsed = player.currentTime
         publishNowPlaying()
     }
@@ -256,6 +284,7 @@ final class PlaybackStore {
                     self.elapsed = player.currentTime
                     if self.duration != player.duration { self.duration = player.duration }
                     if self.isPlaying != player.isPlaying { self.isPlaying = player.isPlaying }
+                    if player.isPlaying { self.reportPosition() }
 
                     if !player.isPlaying, self.duration > 0, self.elapsed >= self.duration {
                         self.elapsed = self.duration
@@ -278,10 +307,17 @@ final class PlaybackStore {
         publishNowPlaying()
         if sleepTimer == .endOfChapter {
             sleepTimer = .off // stay here; pressing play later moves on to the next chapter
+            isWaitingAtChapterEnd = true
+            reportPosition(force: true)
             return
         }
         guard let bookID = currentBookID, let chapterID = currentChapterID else { return }
         onChapterFinished?(bookID, chapterID)
+        if currentChapterID == chapterID, !isPlaying { // the last chapter: back to its top
+            player?.currentTime = 0
+            elapsed = 0
+            publishNowPlaying()
+        }
     }
 
     private func loadTiming(for chapter: Chapter, duration: TimeInterval) -> ChapterTiming {

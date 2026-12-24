@@ -105,6 +105,81 @@ struct LibraryPersistenceServiceTests {
         #expect(repaired.chapters[0].resumePosition == nil)
         #expect(repaired.chapters[0].lastError == "Generated audio file is missing. Convert this chapter again.")
     }
+
+    @MainActor
+    @Test("quitting before the library has loaded does not replace it")
+    func quitBeforeLoad() throws {
+        let directory = try TemporaryDirectory()
+        let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
+        try service.save(PersistedLibrary(books: [book("Kept")], selectedBookID: nil))
+
+        LibraryStore(persistence: service, audioRootURL: directory.url).prepareToQuit()
+
+        #expect(try service.load().books.map(\.title) == ["Kept"])
+    }
+
+    @MainActor
+    @Test("a library from a newer version is left as it is")
+    func newerLibraryIsUntouched() async throws {
+        let directory = try TemporaryDirectory()
+        let fileURL = directory.url.appending(path: "library.json")
+        let newer = #"{"schemaVersion": 2, "books": []}"#
+        try newer.write(to: fileURL, atomically: true, encoding: .utf8)
+        let store = LibraryStore(persistence: LibraryPersistenceService(fileURL: fileURL), audioRootURL: directory.url)
+
+        await store.loadPersistedLibraryIfNeeded()
+        store.prepareToQuit()
+
+        #expect(store.persistenceError != nil)
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == newer)
+    }
+
+    @MainActor
+    @Test("a damaged library comes back from the copy of the last launch, and is kept aside")
+    func restoresDamagedLibrary() async throws {
+        let directory = try TemporaryDirectory()
+        let fileURL = directory.url.appending(path: "library.json")
+        let service = LibraryPersistenceService(fileURL: fileURL)
+        try service.save(PersistedLibrary(books: [book("Kept")], selectedBookID: nil))
+        _ = try service.loadOrRecover() // the last launch
+        try Data(#"{"books": [trunc"#.utf8).write(to: fileURL)
+
+        let store = LibraryStore(persistence: service, audioRootURL: directory.url)
+        await store.loadPersistedLibraryIfNeeded()
+        store.prepareToQuit()
+
+        #expect(store.persistenceError?.contains("restored") == true)
+        #expect(try service.load().books.map(\.title) == ["Kept"])
+        let damaged = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.url.path).first { $0.hasPrefix("library.damaged-") })
+        #expect(try String(contentsOf: directory.url.appending(path: damaged), encoding: .utf8) == #"{"books": [trunc"#)
+    }
+
+    @MainActor
+    @Test("a library that cannot be saved says so, and files of an unfinished run are cleared")
+    func reportsFailedSave() async throws {
+        let directory = try TemporaryDirectory()
+        let unfinished = directory.url.appending(path: "Audio/book/.tmp-1.wav")
+        try FileManager.default.createDirectory(at: unfinished.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("half".utf8).write(to: unfinished)
+        let folder = directory.url.appending(path: "library")
+        let service = LibraryPersistenceService(fileURL: folder.appending(path: "library.json"))
+        let removable = book("Removable")
+        try service.save(PersistedLibrary(books: [removable], selectedBookID: nil))
+        let store = LibraryStore(persistence: service, audioRootURL: directory.url.appending(path: "Audio"))
+        await store.loadPersistedLibraryIfNeeded()
+        #expect(!FileManager.default.fileExists(atPath: unfinished.path))
+
+        try FileManager.default.removeItem(at: folder)
+        try Data().write(to: folder) // a file where the folder should be: nothing can be written
+        store.removeBook(id: removable.id)
+        for _ in 0..<100 where store.persistenceError == nil { try await Task.sleep(for: .milliseconds(20)) }
+
+        #expect(store.persistenceError?.contains("could not be saved") == true)
+    }
+
+    private func book(_ title: String) -> Book {
+        Book(id: UUID(), title: title, author: "A", chapterCount: 0, duration: 0, status: .imported, progress: 0, addedAt: .now)
+    }
 }
 
 @MainActor

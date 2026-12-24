@@ -45,7 +45,6 @@ struct ContentView: View {
         }
         .animation(.smooth(duration: 0.25), value: openBookIDString)
         .animation(.smooth(duration: 0.25), value: showsVoicing)
-        .background(PlaybackPositionSaver())
         .dropDestination(for: URL.self) { urls, _ in
             let books = urls.filter { BookFormat.detect(from: $0) != nil }
             guard !books.isEmpty else { return false }
@@ -118,14 +117,6 @@ struct ContentView: View {
         }
         .task {
             await libraryStore.loadPersistedLibraryIfNeeded()
-            if ProcessInfo.processInfo.environment["LISTR_DEBUG_AUTOPLAY"] != nil, let book = libraryStore.books.first(where: { $0.title.contains("Minima") }), let chapter = book.resumeChapter {
-                openBookID = book.id
-                playbackStore.play(bookID: book.id, chapter: chapter, speed: 1)
-                try? await Task.sleep(for: .seconds(4))
-                playbackStore.togglePlayPause()
-                if ProcessInfo.processInfo.environment["LISTR_DEBUG_AUTOPLAY"] == "seek" {
-                }
-            }
         }
         // Convert / regenerate act on the selected book: keep it the one on screen, also after a relaunch.
         .onChange(of: openBook?.id, initial: true) { _, id in
@@ -168,28 +159,5 @@ struct ContentView: View {
                 libraryStore.importError = failures.joined(separator: "\n")
             }
         }
-    }
-}
-
-// Saves the listening position as it moves. A view of its own so the 10 Hz playback clock
-// re-renders only this, not the whole window. Lives above the book screen so the position
-// is kept after leaving the book.
-private struct PlaybackPositionSaver: View {
-    @Environment(LibraryStore.self) private var libraryStore
-    @Environment(PlaybackStore.self) private var playbackStore
-
-    var body: some View {
-        Color.clear
-            .onChange(of: playbackStore.elapsed) { save() }
-            .onChange(of: playbackStore.isPlaying) { save(force: true) } // paused: keep the exact spot
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                save(force: true)
-                libraryStore.saveNow()
-            }
-    }
-
-    private func save(force: Bool = false) {
-        guard let bookID = playbackStore.currentBookID, let chapterID = playbackStore.currentChapterID else { return }
-        libraryStore.updatePlaybackPosition(bookID: bookID, chapterID: chapterID, position: playbackStore.elapsed, force: force)
     }
 }
