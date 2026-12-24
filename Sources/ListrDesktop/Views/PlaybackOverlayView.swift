@@ -76,6 +76,7 @@ private struct OverlayTrack: View {
     var body: some View {
         HStack(spacing: 14) {
             LineSlider(
+                label: "Position in the chapter",
                 value: Binding(get: { playbackStore.progress }, set: { playbackStore.seek(to: $0) }),
                 showsKnob: playbackStore.hasLoadedChapter
             )

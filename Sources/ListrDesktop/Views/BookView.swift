@@ -46,7 +46,7 @@ struct BookView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The current audio is deleted and every chapter is converted again with the voice chosen in Settings.")
+            Text("Every chapter is converted again with the voice chosen in Settings, and keeps its current audio until the new one is ready.")
         }
     }
 
@@ -118,14 +118,14 @@ struct BookView: View {
     @ViewBuilder private var conversionControl: some View {
         if libraryStore.isConvertingSelectedBook {
             HStack(spacing: 10) {
-                Text("voicing \(readyCount) of \(book.chapters.count)")
+                Text("voicing \(libraryStore.voicedCount(book)) of \(book.chapters.count)")
                     .monospacedDigit()
                     .foregroundStyle(ListrTheme.text)
                     .contentTransition(.numericText())
                 Button("stop") { libraryStore.cancelConversion() }
                     .help("Stop voicing. Finished chapters are kept.")
             }
-            .animation(.snappy, value: readyCount)
+            .animation(.snappy, value: libraryStore.voicedCount(book))
         } else if libraryStore.conversionQueue.contains(book.id) {
             Text("waiting in the queue")
                 .foregroundStyle(ListrTheme.secondary)
@@ -171,7 +171,7 @@ struct BookView: View {
 
             VStack(spacing: 6) {
                 SliderRow(label: "Speed", value: Self.speedLabel(conversionStore.speed)) {
-                    LineSlider(value: $conversionStore.speed, range: 0.75...2, step: 0.25) { playbackStore.applySpeed($0) }
+                    LineSlider(label: "Speed", value: $conversionStore.speed, range: 0.75...2, step: 0.25) { playbackStore.applySpeed($0) }
                 }
                 SleepRow()
                 HStack {
@@ -285,7 +285,7 @@ private struct BookTransport: View {
                 Text(isLoaded ? playbackStore.currentTitle : (book.resumeChapter?.title ?? "—"))
                     .lineLimit(1)
                     .frame(width: 120, alignment: .leading)
-                LineSlider(value: seekBinding, showsKnob: isLoaded)
+                LineSlider(label: "Position in the chapter", value: seekBinding, showsKnob: isLoaded)
                     .disabled(!isLoaded)
                 Text("\(elapsed.listrTimecode) / \(duration.listrTimecode)")
                     .monospacedDigit()
@@ -425,7 +425,7 @@ private struct SleepRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             SliderRow(label: "Sleep timer", value: label) {
-                LineSlider(value: $minutes, range: 0...60, step: 15) { value in
+                LineSlider(label: "Sleep timer, minutes", value: $minutes, range: 0...60, step: 15) { value in
                     if value == 0 {
                         playbackStore.sleepTimer = .off
                     } else {

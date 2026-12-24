@@ -103,6 +103,8 @@ struct HairlineRule: View {
 /// Thin track, black fill, solid black knob. Drag or click anywhere to set; arrow keys via
 /// VoiceOver's adjustable action. `onCommit` runs when the drag ends.
 struct LineSlider: View {
+    /// What VoiceOver calls it.
+    let label: String
     @Binding var value: Double
     var range: ClosedRange<Double> = 0...1
     var step: Double? = nil
@@ -136,7 +138,8 @@ struct LineSlider: View {
         }
         .frame(height: 18)
         .accessibilityElement()
-        .accessibilityValue(Text(value.formatted()))
+        .accessibilityLabel(label)
+        .accessibilityValue(step == nil ? value.formatted(.percent.precision(.fractionLength(0))) : value.formatted())
         .accessibilityAdjustableAction { direction in
             let delta = step ?? (range.upperBound - range.lowerBound) / 20
             value = min(max(value + (direction == .increment ? delta : -delta), range.lowerBound), range.upperBound)

@@ -14,12 +14,4 @@ enum VoiceEngine: String, CaseIterable, Identifiable, Sendable, Codable {
         case .piper: "Piper"
         }
     }
-
-    var loadProfile: String {
-        switch self {
-        case .system: "Lowest load"
-        case .custom: "Depends on the model"
-        case .piper: "Quality mode"
-        }
-    }
 }

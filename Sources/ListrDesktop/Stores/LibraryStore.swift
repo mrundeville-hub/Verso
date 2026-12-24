@@ -26,6 +26,12 @@ final class LibraryStore {
     @ObservationIgnored private var conversionGeneration = 0
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var needsSave = false
+    /// Off until the library on disk has been read: saving before that, or after a failed read,
+    /// would replace it with an empty one.
+    @ObservationIgnored private var canSave = false
+    @ObservationIgnored private var hasReportedSaveFailure = false
+    /// Chapters that have audio but are to be voiced again. They keep the old audio until then.
+    private var regenerating: Set<Chapter.ID> = []
 
     init(
         books: [Book] = [],
@@ -60,28 +66,18 @@ final class LibraryStore {
 
     /// Not finished, and not already converting or waiting in the queue.
     func canConvert(_ book: Book) -> Bool {
-        convertingBookID != book.id && !conversionQueue.contains(book.id) && book.chapters.contains { !$0.isReady }
+        convertingBookID != book.id && !conversionQueue.contains(book.id)
+            && book.chapters.contains { !$0.isReady || regenerating.contains($0.id) }
+    }
+
+    /// Chapters done, not counting the ones waiting to be voiced again.
+    func voicedCount(_ book: Book) -> Int {
+        book.chapters.filter { $0.isReady && !regenerating.contains($0.id) }.count
     }
 
     var canRegenerateSelectedBook: Bool {
         guard !isConverting, let selectedBook else { return false }
         return selectedBook.chapters.contains { $0.audioPath != nil || $0.timingPath != nil || $0.status == .ready }
-    }
-
-    func importPlaceholderBook() {
-        let book = Book(
-            id: UUID(),
-            title: "New Imported Book",
-            author: "Unknown author",
-            chapterCount: 18,
-            duration: 0,
-            status: .imported,
-            progress: 0,
-            addedAt: .now
-        )
-        books.insert(book, at: 0)
-        selectedBookID = book.id
-        saveLibrary()
     }
 
     func loadPersistedLibraryIfNeeded() async {
@@ -92,31 +88,50 @@ final class LibraryStore {
         defer { isLoading = false }
 
         do {
-            let persisted = try await Task.detached(priority: .userInitiated) {
-                try persistence.load()
+            let audioRootURL = audioRootURL
+            let (persisted, notice) = try await Task.detached(priority: .userInitiated) {
+                Self.removeUnfinishedFiles(in: audioRootURL)
+                return try persistence.loadOrRecover()
             }.value
-            books = repairPersistedBooks(persisted.books)
-            selectedBookID = persisted.selectedBookID.flatMap { selectedID in
-                books.contains { $0.id == selectedID } ? selectedID : nil
+            persistenceError = notice
+            let importedMeanwhile = books
+            books = importedMeanwhile + repairPersistedBooks(persisted.books)
+            selectedBookID = [importedMeanwhile.first?.id, persisted.selectedBookID].compactMap(\.self).first { selectedID in
+                books.contains { $0.id == selectedID }
             } ?? books.first?.id
+            canSave = true
 
             if persisted.schemaVersion < PersistedLibrary.currentSchemaVersion || books != persisted.books {
                 saveLibrary()
             }
             Task { await refreshFromSourceFilesOnce() }
         } catch {
-            persistenceError = error.localizedDescription
+            persistenceError = "\(error.localizedDescription) The file is left as it is, and nothing is saved until it opens."
         }
     }
 
-    /// Books imported before covers and contents-based chapters existed get both from their
-    /// source file, once. Chapters are only replaced on books with no audio yet.
+    /// What a quit or a crash in the middle of voicing leaves behind.
+    nonisolated private static func removeUnfinishedFiles(in audioRootURL: URL) {
+        let files = FileManager.default.enumerator(at: audioRootURL, includingPropertiesForKeys: nil)
+        for case let url as URL in files ?? .init() where url.lastPathComponent.hasPrefix(".tmp-") {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Books imported before the importer kept paragraphs and found every chapter are read again
+    /// from their source file, once. Chapters are only replaced on books with no audio yet.
     private func refreshFromSourceFilesOnce() async {
-        let key = "library.refreshedFromSources.v1"
+        let key = "library.refreshedFromSources.v2"
         guard !UserDefaults.standard.bool(forKey: key) else { return }
 
+        func generatedFiles(_ book: Book) -> [URL] {
+            let folder = audioRootURL.appendingPathComponent(book.id.uuidString)
+            let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            return (files ?? []).filter { $0.lastPathComponent != "cover" }
+        }
         func isUntouched(_ book: Book) -> Bool {
             book.chapters.allSatisfy { $0.audioPath == nil && $0.status == .pending }
+                && generatedFiles(book).allSatisfy { $0.pathExtension == "json" }
         }
         let candidates = books.filter { $0.sourcePath != nil && ($0.coverPath == nil || isUntouched($0)) }
         var readAny = false
@@ -132,6 +147,8 @@ final class LibraryStore {
                 books[index].coverPath = saveCover(imported.coverData, bookID: candidate.id)
             }
             if isUntouched(books[index]), convertingBookID != candidate.id, !conversionQueue.contains(candidate.id) {
+                // Word timings whose audio is gone would only be in the way of the new chapters.
+                generatedFiles(books[index]).forEach { try? FileManager.default.removeItem(at: $0) }
                 books[index].chapters = imported.chapters
                 books[index].chapterCount = imported.chapters.count
             }
@@ -241,6 +258,7 @@ final class LibraryStore {
         conversionTask = nil
         convertingBookID = nil
         conversionQueue = []
+        regenerating = []
         conversionGeneration += 1
         endKeepAwake()
 
@@ -251,6 +269,8 @@ final class LibraryStore {
         markConversionCancelled(forBookAt: bookIndex)
     }
 
+    /// Voices the whole book again. Each chapter keeps its old audio until the new one is ready,
+    /// so a voice that does not work, or [stop], costs nothing.
     @discardableResult
     func regenerateSelectedBook(configuration: TTSConfiguration) -> Task<Void, Never>? {
         guard
@@ -261,19 +281,7 @@ final class LibraryStore {
             return nil
         }
 
-        for chapterIndex in books[bookIndex].chapters.indices {
-            removeGeneratedFiles(for: books[bookIndex].chapters[chapterIndex])
-            books[bookIndex].chapters[chapterIndex].audioPath = nil
-            books[bookIndex].chapters[chapterIndex].timingPath = nil
-            books[bookIndex].chapters[chapterIndex].lastError = nil
-            books[bookIndex].chapters[chapterIndex].resumePosition = nil
-            books[bookIndex].chapters[chapterIndex].status = .pending
-        }
-
-        books[bookIndex].duration = 0
-        updateBookStatus(at: bookIndex)
-        saveLibrary()
-
+        regenerating.formUnion(books[bookIndex].chapters.filter(\.isReady).map(\.id))
         return convertSelectedBook(configuration: configuration)
     }
 
@@ -328,14 +336,18 @@ final class LibraryStore {
         updateBookProgress(at: initialBookIndex)
         saveLibrary()
 
-        while
-            var bookIndex = books.firstIndex(where: { $0.id == bookID }),
-            var chapterIndex = nextConvertibleChapterIndex(forBookAt: bookIndex)
+        var attempted: Set<Chapter.ID> = []
+        var failures: [String] = []
+        var failuresInARow = 0
+
+        // Three failures in a row are the voice's fault, not the chapters'.
+        while !Task.isCancelled, failuresInARow < 3,
+              var bookIndex = books.firstIndex(where: { $0.id == bookID }),
+              var chapterIndex = nextConvertibleChapterIndex(forBookAt: bookIndex, excluding: attempted)
         {
-            if Task.isCancelled {
-                markConversionCancelled(forBookAt: bookIndex)
-                return
-            }
+            let chapter = books[bookIndex].chapters[chapterIndex]
+            let isVoicedAgain = regenerating.contains(chapter.id)
+            attempted.insert(chapter.id)
 
             books[bookIndex].status = .converting
             books[bookIndex].chapters[chapterIndex].status = .converting
@@ -343,7 +355,6 @@ final class LibraryStore {
             updateBookProgress(at: bookIndex)
             saveLibrary()
 
-            let chapter = books[bookIndex].chapters[chapterIndex]
             var temporaryURL: URL?
             // Voicing takes minutes, and an import or a removal meanwhile moves the book in the list:
             // after waiting, find it again rather than trust the old place.
@@ -352,6 +363,11 @@ final class LibraryStore {
                       let c = books[b].chapters.firstIndex(where: { $0.id == chapter.id }) else { return nil }
                 return (b, c)
             }
+            func removeTemporaryFiles() {
+                guard let temporaryURL else { return }
+                try? FileManager.default.removeItem(at: temporaryURL)
+                try? FileManager.default.removeItem(at: TimingSegment.sidecarURL(for: temporaryURL))
+            }
 
             do {
                 let finalURL = try chapterAudioURL(
@@ -359,81 +375,74 @@ final class LibraryStore {
                     chapter: chapter,
                     fileExtension: configuration.outputFileExtension
                 )
-                if FileManager.default.fileExists(atPath: finalURL.path) {
-                    books[bookIndex].chapters[chapterIndex].audioPath = finalURL.path
-                    books[bookIndex].chapters[chapterIndex].timingPath = try ensureTimingFile(
-                        bookID: bookID,
-                        chapter: books[bookIndex].chapters[chapterIndex],
-                        audioURL: finalURL
-                    ).path
-                    books[bookIndex].chapters[chapterIndex].lastError = nil
-                    books[bookIndex].chapters[chapterIndex].status = .ready
-                    updateBookStatus(at: bookIndex)
-                    updateBookDuration(at: bookIndex)
-                    saveLibrary()
-                    continue
+                var segments: [TimingSegment] = []
+                // Audio already there without the library knowing: voiced just before a crash.
+                if isVoicedAgain || !FileManager.default.fileExists(atPath: finalURL.path) {
+                    let newURL = finalURL
+                        .deletingLastPathComponent()
+                        // Unique, so a run cancelled a moment ago never deletes the file of the one after it.
+                        .appendingPathComponent(".tmp-\(UUID().uuidString)-\(finalURL.lastPathComponent)") // keeps the real extension
+                    temporaryURL = newURL
+                    let synthesizedURL = try await ttsService.synthesize(
+                        chapterText: chapter.text,
+                        configuration: configuration,
+                        to: newURL
+                    )
+
+                    // Cancelled: cancelConversion has already put the chapters back, and a new run may own them now.
+                    guard !Task.isCancelled, let now = current() else {
+                        removeTemporaryFiles()
+                        return
+                    }
+                    (bookIndex, chapterIndex) = now
+                    segments = TimingSegment.takeSidecar(for: synthesizedURL)
+                    try moveAtomically(from: synthesizedURL, to: finalURL)
                 }
 
-                temporaryURL = finalURL
-                    .deletingLastPathComponent()
-                    // Unique, so a run cancelled a moment ago never deletes the file of the one after it.
-                    .appendingPathComponent(".tmp-\(UUID().uuidString)-\(finalURL.lastPathComponent)") // keeps the real extension
-                let synthesizedURL = try await ttsService.synthesize(
-                    chapterText: chapter.text,
-                    configuration: configuration,
-                    to: temporaryURL!
-                )
-
-                // Cancelled: cancelConversion has already put the chapters back, and a new run may own them now.
-                guard !Task.isCancelled, let now = current() else {
-                    try? FileManager.default.removeItem(at: synthesizedURL)
-                    return
-                }
-                (bookIndex, chapterIndex) = now
-
-                let segments = TimingSegment.takeSidecar(for: synthesizedURL)
-                try moveAtomically(from: synthesizedURL, to: finalURL)
                 books[bookIndex].chapters[chapterIndex].audioPath = finalURL.path
-                books[bookIndex].chapters[chapterIndex].timingPath = try ensureTimingFile(
-                    bookID: bookID,
-                    chapter: books[bookIndex].chapters[chapterIndex],
-                    audioURL: finalURL,
-                    segments: segments
-                ).path
-                books[bookIndex].chapters[chapterIndex].lastError = nil
-                books[bookIndex].chapters[chapterIndex].status = .ready
-                updateBookStatus(at: bookIndex)
-                updateBookDuration(at: bookIndex)
-                saveLibrary()
-            } catch is CancellationError {
-                if let temporaryURL {
-                    try? FileManager.default.removeItem(at: temporaryURL)
+                books[bookIndex].chapters[chapterIndex].timingPath = nil // the old timing is for the old audio
+                let timingURL = try writeTimingFile(bookID: bookID, chapter: chapter, audioURL: finalURL, segments: segments)
+                books[bookIndex].chapters[chapterIndex].timingPath = timingURL.path
+                for (old, new) in [(chapter.audioPath, finalURL), (chapter.timingPath, timingURL)] where old != new.path {
+                    if let old { try? FileManager.default.removeItem(atPath: old) }
                 }
-                return
+                if isVoicedAgain { books[bookIndex].chapters[chapterIndex].resumePosition = nil }
+                regenerating.remove(chapter.id)
+                books[bookIndex].chapters[chapterIndex].status = .ready
+                failuresInARow = 0
             } catch {
-                guard !Task.isCancelled, let now = current() else { return }
+                removeTemporaryFiles()
+                guard !Task.isCancelled, !(error is CancellationError), let now = current() else { return }
                 (bookIndex, chapterIndex) = now
-                books[bookIndex].chapters[chapterIndex].status = .failed
+                regenerating.remove(chapter.id)
+                // A chapter that was being voiced again falls back on the audio it had.
+                books[bookIndex].chapters[chapterIndex].status = hasAudioFile(books[bookIndex].chapters[chapterIndex]) ? .ready : .failed
                 books[bookIndex].chapters[chapterIndex].lastError = error.localizedDescription
-                books[bookIndex].status = .failed
-                conversionError = error.localizedDescription
-                updateBookProgress(at: bookIndex)
-                saveLibrary()
-                return
+                failures.append(error.localizedDescription)
+                failuresInARow = (error as? TTSError)?.isSetupProblem == true ? 3 : failuresInARow + 1
             }
-        }
-
-        if let finalBookIndex = books.firstIndex(where: { $0.id == bookID }) {
-            updateBookStatus(at: finalBookIndex)
-            updateBookDuration(at: finalBookIndex)
+            updateBookStatus(at: bookIndex)
+            updateBookDuration(at: bookIndex)
             saveLibrary()
         }
+
+        guard !Task.isCancelled, let bookIndex = books.firstIndex(where: { $0.id == bookID }) else { return }
+        regenerating.subtract(books[bookIndex].chapters.map(\.id))
+        updateBookStatus(at: bookIndex)
+        updateBookDuration(at: bookIndex)
+        if let first = failures.first {
+            conversionError = failures.count == 1 ? first : "\(failures.count) chapters could not be voiced. \(first)"
+        }
+        saveLibrary()
     }
 
-    private func nextConvertibleChapterIndex(forBookAt bookIndex: Int) -> Int? {
-        books[bookIndex].chapters.firstIndex { chapter in
-            !chapter.isReady
+    /// Chapters never tried come first, so one that always fails does not hold up the rest.
+    private func nextConvertibleChapterIndex(forBookAt bookIndex: Int, excluding attempted: Set<Chapter.ID>) -> Int? {
+        let chapters = books[bookIndex].chapters
+        let waiting = chapters.indices.filter {
+            !attempted.contains(chapters[$0].id) && (!chapters[$0].isReady || regenerating.contains(chapters[$0].id))
         }
+        return waiting.first { chapters[$0].status != .failed } ?? waiting.first
     }
 
     private func updateBookStatus(at bookIndex: Int) {
@@ -462,8 +471,7 @@ final class LibraryStore {
             return
         }
 
-        let readyCount = chapters.filter(\.isReady).count
-        books[bookIndex].progress = Double(readyCount) / Double(chapters.count)
+        books[bookIndex].progress = Double(voicedCount(books[bookIndex])) / Double(chapters.count)
     }
 
     private func updateBookDuration(at bookIndex: Int) {
@@ -475,7 +483,8 @@ final class LibraryStore {
 
     private func markConversionCancelled(forBookAt bookIndex: Int) {
         for chapterIndex in books[bookIndex].chapters.indices where books[bookIndex].chapters[chapterIndex].status == .converting {
-            books[bookIndex].chapters[chapterIndex].status = .pending
+            // Being voiced again: the audio it had is still there.
+            books[bookIndex].chapters[chapterIndex].status = hasAudioFile(books[bookIndex].chapters[chapterIndex]) ? .ready : .pending
         }
         updateBookStatus(at: bookIndex)
         updateBookDuration(at: bookIndex)
@@ -489,7 +498,7 @@ final class LibraryStore {
 
             for chapterIndex in repairedBook.chapters.indices {
                 let chapter = repairedBook.chapters[chapterIndex]
-                let audioExists = chapter.audioPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
+                let audioExists = hasAudioFile(chapter)
                 let timingExists = chapter.timingPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
 
                 if !audioExists {
@@ -501,8 +510,13 @@ final class LibraryStore {
                     if chapter.status == .ready {
                         repairedBook.chapters[chapterIndex].lastError = "Generated audio file is missing. Convert this chapter again."
                     }
-                } else if chapter.timingPath != nil, !timingExists {
-                    repairedBook.chapters[chapterIndex].timingPath = nil
+                } else {
+                    if chapter.timingPath != nil, !timingExists {
+                        repairedBook.chapters[chapterIndex].timingPath = nil
+                    }
+                    if chapter.status == .converting { // quit while it was being voiced again
+                        repairedBook.chapters[chapterIndex].status = .ready
+                    }
                 }
             }
 
@@ -538,6 +552,10 @@ final class LibraryStore {
         } else {
             book.status = .imported
         }
+    }
+
+    private func hasAudioFile(_ chapter: Chapter) -> Bool {
+        chapter.audioPath.map { FileManager.default.fileExists(atPath: $0) } ?? false
     }
 
     private func removeGeneratedFiles(for chapter: Chapter) {
@@ -583,16 +601,12 @@ final class LibraryStore {
         try FileManager.default.moveItem(at: replacementURL, to: destinationURL)
     }
 
-    private func ensureTimingFile(
+    private func writeTimingFile(
         bookID: Book.ID,
         chapter: Chapter,
         audioURL: URL,
-        segments: [TimingSegment] = []
+        segments: [TimingSegment]
     ) throws -> URL {
-        if let timingPath = chapter.timingPath, FileManager.default.fileExists(atPath: timingPath) {
-            return URL(fileURLWithPath: timingPath)
-        }
-
         let timingURL = try chapterTimingURL(bookID: bookID, chapter: chapter)
         let timing = ChapterTimingBuilder.build(
             text: chapter.text,
@@ -618,14 +632,21 @@ final class LibraryStore {
     }
 
     private func saveLibrary() {
-        guard let persistence else { return }
+        guard let persistence, canSave else { return }
         // One write at a time, and changes made meanwhile go out together in the next one,
         // so a burst of changes costs two writes, not one per change.
         guard saveTask == nil else { needsSave = true; return }
         let snapshot = PersistedLibrary(books: books, selectedBookID: selectedBookID)
         saveTask = Task {
-            await Task.detached(priority: .utility) { try? persistence.save(snapshot) }.value
+            let failure: String? = await Task.detached(priority: .utility) {
+                do { try persistence.save(snapshot) } catch { return error.localizedDescription }
+                return nil
+            }.value
             saveTask = nil
+            if let failure, !hasReportedSaveFailure { // said once, not after every retry
+                persistenceError = "The library could not be saved. \(failure)"
+            }
+            hasReportedSaveFailure = failure != nil
             if needsSave {
                 needsSave = false
                 saveLibrary()
@@ -633,8 +654,11 @@ final class LibraryStore {
         }
     }
 
-    /// Writes the library right away, for when the app is about to quit.
-    func saveNow() {
+    /// Stops the voice's process, which would otherwise run on without the app, and writes the
+    /// library right away.
+    func prepareToQuit() {
+        if isConverting { cancelConversion() }
+        guard canSave else { return }
         try? persistence?.save(PersistedLibrary(books: books, selectedBookID: selectedBookID))
     }
 

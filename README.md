@@ -55,7 +55,7 @@ Every book is its title, set large and lowercase. The one you are listening to i
 | Engine | Where it runs | Voices |
 | --- | --- | --- |
 | **Piper** | Offline, neural | Denis, Dmitri, Irina, Ruslan, or any `.onnx` voice you drop in |
-| **Silero** | Offline, neural | Through the command engine |
+| **Silero** | Offline, neural | Best at Russian stress; the default once it is installed |
 | **Edge voices** | Online, via `edge-tts` | Svetlana, Dmitry |
 | **macOS** | Offline | Every system voice you have installed |
 | **Command** | Your call | Any CLI that reads `{text_file}` and writes `{output}` |
@@ -95,7 +95,7 @@ Preview a voice before you commit a book to it. Books are voiced chapter by chap
 
 ## Build
 
-Verso needs macOS 14 or later and a Swift toolchain (Xcode or the command-line tools).
+Verso needs macOS 15 or later and a Swift toolchain (Xcode or the command-line tools).
 
 ```bash
 git clone https://github.com/mrundeville-hub/Verso.git

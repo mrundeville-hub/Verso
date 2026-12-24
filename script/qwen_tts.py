@@ -24,14 +24,14 @@ text = open(text_path, encoding="utf-8").read()
 model = load_model(repo)
 
 # Same splitting as Listr's Piper runner: sentence ends after 30+ characters, commas and
-# dashes after 90+. Short pieces also keep the model from drifting on long inputs.
+# dashes after 90+, and at the end of every paragraph. Short pieces also keep the model from drifting on long inputs.
 spans, start = [], None
-for match in re.finditer(r'.+?(?:[.!?…,;:—–]+["»”)\]]*(?:\s+|$)|$)', text, re.S):
+for match in re.finditer(r'.+?(?:[.!?…,;:—–]+["»”)\]]*(?:\s+|$)|\n|$)', text, re.S):
     if start is None:
         start = match.start()
     length = match.end() - start
     strong = re.search(r'[.!?…]["»”)\]]*\s*$', match.group()) is not None
-    if length >= 90 or (strong and length >= 30):
+    if length >= 90 or (strong and length >= 30) or match.group().endswith("\n"):
         spans.append((start, match.end()))
         start = None
 if start is not None:

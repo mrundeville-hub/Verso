@@ -15,6 +15,16 @@ struct ReaderPagesTests {
         let joined = pages.map { (text as NSString).substring(with: $0) }.joined()
         #expect(joined.filter { !$0.isWhitespace } == text.filter { !$0.isWhitespace })
     }
+
+    @Test("a page bigger than one stretch of layout is still filled to the end")
+    func fillsBigPages() {
+        let text = String(repeating: "Слова идут одно за другим. ", count: 2000)
+        let size = CGSize(width: 1200, height: 1500)
+        let pages = ReaderPages.split(text, font: .listrReading(size: 12), lineSpacing: 2, size: size)
+
+        #expect(pages[0].length > 8000)
+        #expect(NSMaxRange(pages.last!) == (text as NSString).length)
+    }
 }
 
 @Suite("Reader sentences")

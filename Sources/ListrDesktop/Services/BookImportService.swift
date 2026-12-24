@@ -42,14 +42,13 @@ struct BookImportService: Sendable {
             if didAccess { url.stopAccessingSecurityScopedResource() }
         }
 
-        switch format {
-        case .fb2:
-            return try FB2BookParser().parse(url: url)
-        case .epub:
-            return try EPUBBookParser().parse(url: url)
-        case .plainText:
-            return try PlainTextBookParser().parse(url: url)
+        var book = switch format {
+        case .fb2: try FB2BookParser().parse(url: url)
+        case .epub: try EPUBBookParser().parse(url: url)
+        case .plainText: try PlainTextBookParser().parse(url: url)
         }
+        book.chapters = ChapterSplitter.cuttingLongChapters(book.chapters)
+        return book
     }
 }
 
@@ -59,14 +58,14 @@ private struct PlainTextBookParser {
         guard let text = TextCleaner.decodeHTML(try Data(contentsOf: url)) else {
             throw BookImportError.unreadableFile
         }
-        let cleaned = TextCleaner.clean(text)
-        guard !cleaned.isEmpty else { throw BookImportError.emptyBook }
+        let chapters = ChapterSplitter.split(TextCleaner.plainTextParagraphs(text))
+        guard !chapters.isEmpty else { throw BookImportError.emptyBook }
 
         return ImportedBook(
             title: url.deletingPathExtension().lastPathComponent,
             author: "Unknown author",
             format: .plainText,
-            chapters: ChapterSplitter.split(cleaned),
+            chapters: chapters,
             sourceURL: url
         )
     }
@@ -85,15 +84,25 @@ private struct FB2BookParser {
             _ = try archive.extract(entry) { data.append($0) }
             fallbackTitle = URL(fileURLWithPath: entry.path).deletingPathExtension().lastPathComponent
         }
-        let delegate = FB2XMLDelegate(fallbackTitle: fallbackTitle)
-        let parser = XMLParser(data: data)
+        var delegate = FB2XMLDelegate(fallbackTitle: fallbackTitle)
+        var parser = XMLParser(data: data)
         parser.delegate = delegate
 
-        guard parser.parse() else {
-            throw parser.parserError ?? BookImportError.unreadableFile
+        if !parser.parse() {
+            // Many FB2 files in the wild use HTML entities (&nbsp;) or a bare "&", which strict XML
+            // refuses: put those right and read the file once more.
+            guard let repaired = TextCleaner.repairingXMLEntities(data) else {
+                throw parser.parserError ?? BookImportError.unreadableFile
+            }
+            delegate = FB2XMLDelegate(fallbackTitle: fallbackTitle)
+            parser = XMLParser(data: repaired)
+            parser.delegate = delegate
+            guard parser.parse() else { throw parser.parserError ?? BookImportError.unreadableFile }
         }
 
-        let chapters = delegate.chapters.isEmpty ? ChapterSplitter.split(delegate.fullText) : delegate.chapters
+        let chapters = delegate.chapters.isEmpty
+            ? ChapterSplitter.split(TextCleaner.paragraphs(delegate.fullText))
+            : delegate.chapters
         guard !chapters.isEmpty else { throw BookImportError.emptyBook }
 
         return ImportedBook(
@@ -178,8 +187,10 @@ private final class FB2XMLDelegate: NSObject, XMLParserDelegate {
             chapterTitle += string
         } else if shouldCollectBodyText {
             // Text outside any <section> only feeds the fallback split for section-less books.
-            fullText += string
-            if sectionDepth > 0 { chapterText += string }
+            // A line break inside a paragraph is only a space; paragraphs end where their element does.
+            let line = string.replacingOccurrences(of: "\n", with: " ")
+            fullText += line
+            if sectionDepth > 0 { chapterText += line }
         }
     }
 
@@ -224,11 +235,11 @@ private final class FB2XMLDelegate: NSObject, XMLParserDelegate {
     }
 
     private func appendChapter() {
-        let text = TextCleaner.clean(chapterText)
+        let text = TextCleaner.paragraphs(chapterText)
         let cleanedTitle = TextCleaner.clean(chapterTitle)
         chapterTitle = ""
         chapterText = ""
-        guard !text.isEmpty else { return }
+        guard TextCleaner.isSpeakable(text) else { return }
         chapters.append(Chapter(
             id: UUID(),
             index: chapters.count + 1,
@@ -251,31 +262,36 @@ private struct EPUBBookParser {
         let package = try EPUBPackageParser.parse(data: opfData)
         let basePath = URL(fileURLWithPath: rootfilePath).deletingLastPathComponent().relativePath
 
-        var files: [(path: String, html: String, text: String)] = []
-        for itemID in package.spineIDs {
-            guard let href = package.manifest[itemID] else { continue }
-            let chapterPath = normalizedEPUBPath(basePath: basePath, href: href)
-            guard let chapterData = try? data(named: chapterPath, in: archive),
-                  let html = TextCleaner.decodeHTML(chapterData) else {
-                continue
-            }
-            let text = TextCleaner.htmlToText(html)
-            guard !text.isEmpty else { continue }
-            files.append((chapterPath, html, text))
-        }
-
         // The book's own table of contents says where chapters start and what they are called.
         // Files it does not mention continue the chapter before them, so a book cut into
         // hundreds of small files still comes out as its real chapters.
         let contents = tableOfContents(of: package, basePath: basePath, in: archive)
-        let usesContents = files.filter { contents[$0.path] != nil }.count >= 2
+
+        var pages: [(path: String, html: String)] = []
+        for itemID in package.spineIDs {
+            guard let href = package.manifest[itemID] else { continue }
+            let path = normalizedEPUBPath(basePath: basePath, href: href)
+            guard let data = try? data(named: path, in: archive), let html = TextCleaner.decodeHTML(data) else { continue }
+            pages.append((path, html))
+        }
+        let listedPages = pages.filter { contents[$0.path] != nil }.count
+
+        var files: [(title: String?, html: String, text: String)] = []
+        for page in pages {
+            for piece in pieces(of: page.html, entries: contents[page.path] ?? [], isWholeBook: listedPages == 1) {
+                let text = TextCleaner.htmlToText(piece.html)
+                guard TextCleaner.isSpeakable(text) else { continue }
+                files.append((piece.title, piece.html, text))
+            }
+        }
+        let usesContents = files.filter { $0.title != nil }.count >= 2
 
         // Some books keep every footnote as its own tiny numbered file at the end, each listed
         // in the contents ("1", "2", … "1467"). Those are notes, not chapters to read aloud.
         // The tail is cut where it becomes at least nine tenths such files.
         if usesContents {
             let isNote = files.map { file in
-                guard let title = contents[file.path], !title.isEmpty else { return false }
+                guard let title = file.title else { return false }
                 return title.allSatisfy(\.isNumber) && file.text.count < 3000
             }
             var notesInTail = 0
@@ -294,10 +310,10 @@ private struct EPUBBookParser {
         var runningTitle = ""
         var part = 1
         for file in files {
-            let listedTitle = usesContents ? contents[file.path] : nil
+            let listedTitle = usesContents ? file.title : nil
             let continues = usesContents && listedTitle == nil && !chapters.isEmpty
-            if continues, chapters[chapters.count - 1].text.count + file.text.count <= Self.longestChapter {
-                chapters[chapters.count - 1].text += " " + file.text
+            if continues, chapters[chapters.count - 1].text.count + file.text.count <= ChapterSplitter.longestChapter {
+                chapters[chapters.count - 1].text += "\n" + file.text
                 continue
             }
 
@@ -337,17 +353,47 @@ private struct EPUBBookParser {
         )
     }
 
-    /// Roughly an hour and a half of speech: past this a chapter is cut into parts.
-    private static let longestChapter = 80_000
+    /// A page cut where the contents point inside it, for books that keep many chapters in one file.
+    /// Contents that go down to subsections are not followed: pieces must be chapter-sized, unless
+    /// the whole book is this one file.
+    private func pieces(of html: String, entries: [ContentsEntry], isWholeBook: Bool) -> [(title: String?, html: String)] {
+        guard let first = entries.first else { return [(nil, html)] }
+        let whole = [(title: Optional(first.title), html: html)]
+        guard entries.count > 1, isWholeBook || html.count / entries.count >= 5000 else { return whole }
 
-    /// Chapter titles by file path, from the NCX (EPUB 2) or the nav document (EPUB 3).
-    private func tableOfContents(of package: EPUBPackage, basePath: String, in archive: Archive) -> [String: String] {
-        var titles: [String: String] = [:]
+        var cuts: [(title: String?, start: String.Index)] = [(nil, html.startIndex)]
+        for entry in entries {
+            guard let fragment = entry.fragment else {
+                cuts[0].title = entry.title
+                continue
+            }
+            let pattern = #"<[^<>]*\b(?:id|name)\s*=\s*["']"# + NSRegularExpression.escapedPattern(for: fragment) + #"["']"#
+            guard let start = html.range(of: pattern, options: .regularExpression)?.lowerBound,
+                  start > cuts[cuts.count - 1].start else { continue }
+            cuts.append((entry.title, start))
+        }
+        guard cuts.count > 2 else { return whole }
+        return cuts.indices.map { index in
+            let end = index + 1 < cuts.count ? cuts[index + 1].start : html.endIndex
+            return (cuts[index].title, String(html[cuts[index].start..<end]))
+        }
+    }
+
+    private struct ContentsEntry {
+        var title: String
+        /// The `#anchor` inside the file; nil when the entry points at the file itself.
+        var fragment: String?
+    }
+
+    /// Contents entries by file path, in order, from the NCX (EPUB 2) or the nav document (EPUB 3).
+    private func tableOfContents(of package: EPUBPackage, basePath: String, in archive: Archive) -> [String: [ContentsEntry]] {
+        var contents: [String: [ContentsEntry]] = [:]
         func add(_ entries: [(href: String, title: String)], listedIn contentsPath: String) {
             let folder = (contentsPath as NSString).deletingLastPathComponent
             for entry in entries where !entry.title.isEmpty {
-                let path = normalizedEPUBPath(basePath: folder, href: entry.href)
-                if titles[path] == nil { titles[path] = entry.title } // first entry names the file
+                let fragment = entry.href.split(separator: "#", maxSplits: 1).dropFirst().first.map(String.init)
+                contents[normalizedEPUBPath(basePath: folder, href: entry.href), default: []]
+                    .append(ContentsEntry(title: entry.title, fragment: fragment.map { $0.removingPercentEncoding ?? $0 }))
             }
         }
 
@@ -357,13 +403,13 @@ private struct EPUBBookParser {
                 add(EPUBNCXParser.parse(data: data), listedIn: path)
             }
         }
-        if titles.isEmpty, let href = package.navHref {
+        if contents.isEmpty, let href = package.navHref {
             let path = normalizedEPUBPath(basePath: basePath, href: href)
             if let data = try? data(named: path, in: archive), let html = TextCleaner.decodeHTML(data) {
                 add(TextCleaner.links(in: html), listedIn: path)
             }
         }
-        return titles
+        return contents
     }
 
     private func data(named path: String, in archive: Archive) throws -> Data {
@@ -538,24 +584,65 @@ private final class EPUBPackageParser: NSObject, XMLParserDelegate {
 }
 
 private enum ChapterSplitter {
-    static func split(_ text: String) -> [Chapter] {
-        let cleaned = TextCleaner.clean(text)
-        guard !cleaned.isEmpty else { return [] }
+    /// Roughly an hour and a half of speech: past this a chapter is cut into parts.
+    static let longestChapter = 80_000
 
-        let separators = ["\n\n# ", "\n\nChapter ", "\n\nГлава "]
-        for separator in separators where cleaned.contains(separator) {
-            let parts = cleaned.components(separatedBy: separator)
-            let texts = parts.enumerated()
-                .map { index, part in
-                    TextCleaner.clean(index == 0 ? part : separator.trimmingCharacters(in: .whitespacesAndNewlines) + part)
-                }
-                .filter { !$0.isEmpty }
-            return texts.enumerated().map { index, chapterText in
-                Chapter(id: UUID(), index: index + 1, title: "Chapter \(index + 1)", text: chapterText, status: .pending, audioPath: nil, timingPath: nil)
+    /// A line that opens a chapter: "Глава 5. Буря", "Часть вторая", "Chapter IV", "# Title", "Эпилог".
+    private static let heading = #"(?i)^(?:#+\s+\S.*|(?:глава|часть|книга|chapter|part|book)\s+(?:\d+|[ivxlcdm]+|(?:перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят|[а-яё]+дцат|сороков)[а-яё]*|one|two|three|four|five|six|seven|eight|nine|ten)(?![\p{L}\p{N}]).{0,80}|(?:пролог|эпилог|предисловие|послесловие|введение|заключение|prologue|epilogue|introduction)[.:]?)$"#
+
+    /// Cuts a text without markup (one paragraph per line) into chapters at its heading lines.
+    static func split(_ text: String) -> [Chapter] {
+        var parts: [(title: String?, lines: [String])] = [(nil, [])]
+        for line in text.components(separatedBy: "\n") {
+            if line.count <= 120, line.range(of: heading, options: .regularExpression) != nil {
+                parts.append((line.replacingOccurrences(of: #"^#+\s+"#, with: "", options: .regularExpression), []))
+            } else {
+                parts[parts.count - 1].lines.append(line)
             }
         }
+        // A heading with nothing under it is a line of the book's own contents list.
+        parts.removeAll { !TextCleaner.isSpeakable($0.lines.joined()) }
+        return parts.enumerated().map { index, part in
+            Chapter(
+                id: UUID(),
+                index: index + 1,
+                title: part.title ?? (parts.count > 1 ? "Beginning" : "Chapter 1"),
+                text: ((part.title.map { [$0] } ?? []) + part.lines).joined(separator: "\n"), // the heading is read aloud too
+                status: .pending,
+                audioPath: nil,
+                timingPath: nil
+            )
+        }
+    }
 
-        return [Chapter(id: UUID(), index: 1, title: "Chapter 1", text: cleaned, status: .pending, audioPath: nil, timingPath: nil)]
+    /// Chapters past `longestChapter` become "Title", "Title · 2", … cut at the end of a paragraph
+    /// or, in a wall of text, of a sentence.
+    static func cuttingLongChapters(_ chapters: [Chapter]) -> [Chapter] {
+        var result: [Chapter] = []
+        for chapter in chapters {
+            var rest = Substring(chapter.text)
+            var part = 1
+            while !rest.isEmpty {
+                var end = rest.index(rest.startIndex, offsetBy: longestChapter, limitedBy: rest.endIndex) ?? rest.endIndex
+                if end < rest.endIndex {
+                    // Only the second half is searched, so a part is never tiny.
+                    let half = rest.index(rest.startIndex, offsetBy: longestChapter / 2)
+                    end = (rest.range(of: "\n", options: .backwards, range: half..<end)
+                        ?? rest.range(of: #"[.!?…]["»”)]*\s"#, options: [.regularExpression], range: rest.index(end, offsetBy: -2000)..<end)
+                        ?? rest.range(of: " ", options: .backwards, range: half..<end))?.upperBound ?? end
+                }
+                var piece = chapter
+                if part > 1 {
+                    piece = Chapter(id: UUID(), index: 0, title: "\(chapter.title) · \(part)", text: "", status: .pending, audioPath: nil, timingPath: nil)
+                }
+                piece.text = rest[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+                piece.index = result.count + 1
+                result.append(piece)
+                rest = rest[end...]
+                part += 1
+            }
+        }
+        return result
     }
 }
 
@@ -583,14 +670,46 @@ private enum TextCleaner {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The text with each line cleaned and kept as a paragraph of its own; empty lines are dropped.
+    static func paragraphs(_ value: String) -> String {
+        value.components(separatedBy: .newlines).map(clean).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// Paragraphs of a .txt book. Files wrapped at a fixed width have a line break inside every
+    /// paragraph, and only a blank or an indented line starts a new one.
+    static func plainTextParagraphs(_ value: String) -> String {
+        let lines = value.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines)
+        let filled = lines.filter { !$0.allSatisfy(\.isWhitespace) }
+        func startsIndented(_ line: String) -> Bool { line.hasPrefix("  ") || line.hasPrefix("\t") }
+        let indented = filled.filter(startsIndented).count
+        let isWrapped = filled.allSatisfy { $0.count <= 100 }
+            && filled.filter { $0.count >= 50 }.count * 2 > filled.count
+            && (filled.count < lines.count || (indented > 0 && indented < filled.count))
+        guard isWrapped else { return paragraphs(value) }
+
+        let usesIndent = indented > 0 && indented < filled.count
+        var result = ""
+        for line in lines {
+            if line.allSatisfy(\.isWhitespace) || (usesIndent && startsIndented(line)) { result += "\n" }
+            result += " " + line
+        }
+        return paragraphs(result)
+    }
+
+    /// Something a voice can say: "* * *" and empty pages are not chapters.
+    static func isSpeakable(_ text: String) -> Bool {
+        text.contains { $0.isLetter || $0.isNumber }
+    }
+
     static func htmlToText(_ html: String) -> String {
-        var value = html
+        // Line breaks in the source are only spaces; the ends of blocks make the paragraphs.
+        var value = html.components(separatedBy: .newlines).joined(separator: " ")
         // <head> goes too: its <title> would otherwise be read aloud at the start of every chapter.
         value = value.replacingOccurrences(of: #"(?i)<(head|script|style)\b[\s\S]*?</\1>"#, with: " ", options: .regularExpression)
-        value = value.replacingOccurrences(of: #"</(p|div|section|chapter|h[1-6]|li)>"#, with: "\n\n", options: .regularExpression)
+        value = value.replacingOccurrences(of: #"(?i)</(p|div|section|chapter|h[1-6]|li|tr|blockquote)\s*>|<br\b[^>]*>"#, with: "\n", options: .regularExpression)
         value = value.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
         value = decodeEntities(value)
-        return clean(value)
+        return paragraphs(value)
     }
 
     static func firstHeading(in html: String) -> String? {
@@ -602,7 +721,7 @@ private enum TextCleaner {
               let titleRange = Range(match.range(at: 1), in: html) else {
             return nil
         }
-        let title = htmlToText(String(html[titleRange]))
+        let title = clean(htmlToText(String(html[titleRange])))
         return title.isEmpty ? nil : title
     }
 
@@ -617,18 +736,66 @@ private enum TextCleaner {
             guard let href = Range(match.range(at: 1), in: html), let text = Range(match.range(at: 2), in: html) else {
                 return nil
             }
-            return (String(html[href]), htmlToText(String(html[text])))
+            return (String(html[href]), clean(htmlToText(String(html[text]))))
         }
     }
 
-    private static let namedEntities: [String: String] = [
-        "nbsp": " ", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "amp": "&", "shy": "",
-        "mdash": "—", "ndash": "–", "hellip": "…", "laquo": "«", "raquo": "»", "copy": "©"
-    ]
+    private static let namedEntities: [String: String] = {
+        var entities = [
+            "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "amp": "&",
+            "ndash": "–", "mdash": "—", "lsquo": "‘", "rsquo": "’", "sbquo": "‚", "ldquo": "“", "rdquo": "”",
+            "bdquo": "„", "lsaquo": "‹", "rsaquo": "›", "hellip": "…", "bull": "•", "dagger": "†", "Dagger": "‡",
+            "prime": "′", "Prime": "″", "permil": "‰", "trade": "™", "euro": "€", "numero": "№", "minus": "−",
+            "ensp": " ", "emsp": " ", "thinsp": " ", "zwnj": "", "zwj": "", "lrm": "", "rlm": "",
+            "OElig": "Œ", "oelig": "œ", "Scaron": "Š", "scaron": "š", "Yuml": "Ÿ", "fnof": "ƒ", "circ": "ˆ", "tilde": "˜",
+            "larr": "←", "uarr": "↑", "rarr": "→", "darr": "↓", "infin": "∞", "ne": "≠", "le": "≤", "ge": "≥"
+        ]
+        // Latin-1, in code point order from U+00A0.
+        let latin1 = """
+            nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr \
+            deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest \
+            Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml \
+            ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig \
+            agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml \
+            eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml
+            """
+        for (offset, name) in latin1.split(whereSeparator: \.isWhitespace).enumerated() {
+            entities[String(name)] = UnicodeScalar(0xA0 + UInt32(offset)).map(String.init)
+        }
+        entities["shy"] = "" // a hint where a word may break, not a character to read
+        return entities
+    }()
+
+    /// XML with HTML's named entities turned into numeric ones and every bare "&" escaped, or nil
+    /// when there was nothing to repair. Works on the bytes, so the file keeps its encoding.
+    static func repairingXMLEntities(_ data: Data) -> Data? {
+        // Latin-1 maps every byte to one character and back; markup is ASCII in all of FB2's encodings but UTF-16.
+        guard !data.starts(with: [0xFF, 0xFE]), !data.starts(with: [0xFE, 0xFF]),
+              let source = String(data: data, encoding: .isoLatin1),
+              let regex = try? NSRegularExpression(pattern: #"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9A-Fa-f]+);)(?:([A-Za-z][A-Za-z0-9]*);)?"#)
+        else { return nil }
+
+        let text = source as NSString
+        var repaired = ""
+        var position = 0
+        for match in regex.matches(in: source, range: NSRange(location: 0, length: text.length)) {
+            repaired += text.substring(with: NSRange(location: position, length: match.range.location - position))
+            let name = match.range(at: 1)
+            if name.location != NSNotFound, let value = namedEntities[text.substring(with: name)] {
+                repaired += value.unicodeScalars.map { "&#\($0.value);" }.joined()
+            } else {
+                repaired += "&amp;" + text.substring(with: match.range).dropFirst()
+            }
+            position = NSMaxRange(match.range)
+        }
+        guard position > 0 else { return nil }
+        repaired += text.substring(from: position)
+        return repaired.data(using: .isoLatin1)
+    }
 
     /// Named, decimal and hex entities in one pass, so "&amp;lt;" stays "&lt;".
     private static func decodeEntities(_ value: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"&(#[xX][0-9A-Fa-f]+|#\d+|[A-Za-z]+);"#) else {
+        guard let regex = try? NSRegularExpression(pattern: #"&(#[xX][0-9A-Fa-f]+|#\d+|[A-Za-z][A-Za-z0-9]*);"#) else {
             return value
         }
 

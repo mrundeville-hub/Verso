@@ -220,7 +220,7 @@ private struct NowVoicing: View {
             Text(book.author)
                 .font(.listr(14))
                 .foregroundStyle(ListrTheme.secondary)
-            LineSlider(value: .constant(book.progress), showsKnob: false)
+            LineSlider(label: "Voiced", value: .constant(book.progress), showsKnob: false)
                 .disabled(true)
                 .padding(.top, 12)
             Text("You can listen to finished chapters meanwhile.")
@@ -229,5 +229,5 @@ private struct NowVoicing: View {
         }
     }
 
-    private var ready: Int { book.chapters.filter { $0.status == .ready }.count }
+    private var ready: Int { libraryStore.voicedCount(book) }
 }
