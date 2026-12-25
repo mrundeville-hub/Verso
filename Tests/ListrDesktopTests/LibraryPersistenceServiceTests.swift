@@ -184,7 +184,7 @@ struct LibraryPersistenceServiceTests {
         #expect(again.notice == nil)
     }
 
-    @Test("without its list, or without the folder of books, the library is still whole", arguments: ["damaged list", "no list", "no books", "nothing but the copy"])
+    @Test("without its list, or without the folder of books, the library is still whole", arguments: ["damaged list", "no list", "no books", "nothing but the copy", "half restored"])
     func survivesLostParts(lost: String) throws {
         let directory = try TemporaryDirectory()
         let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
@@ -196,6 +196,11 @@ struct LibraryPersistenceServiceTests {
         if lost == "damaged list" { try Data("{".utf8).write(to: service.fileURL) }
         if lost == "no list" || lost == "nothing but the copy" { try FileManager.default.removeItem(at: service.fileURL) }
         if lost == "no books" || lost == "nothing but the copy" { try FileManager.default.removeItem(at: directory.url.appending(path: "Books")) }
+
+        if lost == "half restored" {
+            try FileManager.default.removeItem(at: service.fileURL)
+            try FileManager.default.removeItem(at: file(of: older, in: directory))
+        }
 
         #expect(try service.loadOrRecover().library.books.map(\.title) == ["Newer", "Older"])
         #expect(try service.loadOrRecover().notice == nil)
@@ -226,12 +231,24 @@ struct LibraryPersistenceServiceTests {
         #expect(try Data(contentsOf: service.fileURL).count < 500)
         #expect(try Data(contentsOf: directory.url.appending(path: "library.backup.json")) == old)
 
-        // A version 1 library that is damaged comes back from its copy.
+        // A book lost with its newer copy comes back from the old file.
+        for name in ["Books", "Books.backup"] { try Data().write(to: directory.url.appending(path: "\(name)/\(books[0].id.uuidString).json")) }
+        #expect(try service.loadOrRecover().library.books.map(\.title) == ["One", "Two"])
+
+        // A version 1 library that is damaged comes back from its copy, also when the split fails at first.
         for name in ["Books", "Books.backup"] { try FileManager.default.removeItem(at: directory.url.appending(path: name)) }
         try old.dropLast(9).write(to: service.fileURL)
+        let folder = directory.url.appending(path: "Books")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o500])
         let (library, notice) = try service.loadOrRecover()
         #expect(library.books.map(\.title) == ["One", "Two"])
-        #expect(notice?.contains("damaged") == true && notice?.contains("restored") == true)
+        #expect(notice?.contains("damaged") == true && notice?.contains("restored") == true && notice?.contains("could not be saved") == true)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try encoder.encode(books[1]).write(to: file(of: books[1], in: directory)) // as far as it got
+        let (whole, nothing) = try service.loadOrRecover()
+        #expect(whole.books.map(\.title) == ["One", "Two"])
+        #expect(nothing == nil)
     }
 
     @Test("a save writes only the book that changed, and a removed book does not come back")
