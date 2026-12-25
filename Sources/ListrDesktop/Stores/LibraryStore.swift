@@ -182,6 +182,7 @@ final class LibraryStore {
                 try BookImportService().importBook(from: url)
             }.value
             // The library has to be there first: a book already in it would come in twice.
+            await loadPersistedLibraryIfNeeded()
             while isLoading { try await Task.sleep(for: .milliseconds(50)) }
             if books.contains(where: { $0.title == imported.title && $0.author == imported.author }) {
                 throw BookImportError.alreadyInLibrary(imported.title)

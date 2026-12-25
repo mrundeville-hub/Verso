@@ -175,7 +175,7 @@ struct LibraryPersistenceServiceTests {
     }
 
     @MainActor
-    @Test("a book imported while the library is still loading is not added twice")
+    @Test("a book imported before or while the library loads is neither lost nor added twice")
     func importDuringLoad() async throws {
         let directory = try TemporaryDirectory()
         let source = directory.url.appending(path: "Kept.txt")
@@ -185,16 +185,22 @@ struct LibraryPersistenceServiceTests {
         await first.importBook(from: source)
         try service.save(PersistedLibrary(books: first.books, selectedBookID: nil))
 
-        let store = LibraryStore(persistence: service, audioRootURL: directory.url)
-        store.isLoading = true // a slow disk
-        let importing = Task { await store.importBook(from: source) }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(store.books.isEmpty)
-        await store.loadPersistedLibraryIfNeeded()
-        await importing.value
+        let other = directory.url.appending(path: "Other.txt")
+        try "More text.".write(to: other, atomically: true, encoding: .utf8)
 
-        #expect(store.books.count == 1)
-        #expect(store.importError != nil)
+        let early = LibraryStore(persistence: service, audioRootURL: directory.url)
+        await early.importBook(from: source) // nothing has asked for the library yet
+        #expect(early.books.count == 1)
+        #expect(early.importError != nil)
+        await early.importBook(from: other)
+        await early.loadPersistedLibraryIfNeeded()
+        #expect(early.books.map(\.title) == ["Other", "Kept"])
+
+        let slow = LibraryStore(persistence: service, audioRootURL: directory.url)
+        async let loading: Void = slow.loadPersistedLibraryIfNeeded()
+        async let importing: Void = slow.importBook(from: source)
+        _ = await (loading, importing)
+        #expect(slow.books.filter { $0.title == "Kept" }.count == 1)
     }
 
     @MainActor
