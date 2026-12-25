@@ -102,8 +102,9 @@ final class PlaybackStore {
         do {
             if currentChapterID != chapter.id {
                 let newPlayer = try AVAudioPlayer(contentsOf: audioURL)
-                // Keep the spot in the chapter being left; one that has just ended starts over next time.
-                if elapsed >= duration { elapsed = 0 }
+                // Keep the spot in the chapter being left; one that has just ended starts over next time,
+                // unless it is left for another book: coming back then goes on to the chapter after it.
+                if elapsed >= duration, bookID == currentBookID { elapsed = 0 }
                 reportPosition(force: true)
                 stopProgressUpdates()
                 player?.stop()

@@ -13,6 +13,7 @@ import re
 import sys
 import textwrap
 import wave
+from decimal import Decimal
 
 try:
     from num2words import num2words
@@ -42,6 +43,8 @@ SUFFIX_FORM = {
     "я": {"gender": "f"}, "ая": {"gender": "f"}, "ю": {"case": "a", "gender": "f"}, "ую": {"case": "a", "gender": "f"},
     "е": {"gender": "n"}, "ое": {"gender": "n"},
 }
+# Ends in a vowel like "армии", but is not what "5-й" belongs to: "5-й или 6-й"
+NOT_A_NOUN = "или если после когда где это его она они оно уже еще ещё".split()
 ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 
 
@@ -85,7 +88,7 @@ def spell_numbers(text):
     def grams(m):
         # Round and with a noun in the genitive after it, "100 г. масла"; a year is "в 400 г. армия".
         value = int(m.group(1))
-        if value % 5 or preposition(m):
+        if value % 5 or preposition(m) in (*PREPOSITION_CASE, "с", "со", "до", "от", "около", "после"):
             return m.group()
         return f"{value} граммов"
 
@@ -103,6 +106,10 @@ def spell_numbers(text):
         # Past the billions it is a code or a phone number: read digit by digit.
         return num2words(int(digits), lang="ru") if len(digits) <= 12 else " ".join(num2words(int(d), lang="ru") for d in digits)
 
+    def decimal(m):
+        # Not a float: 0.00005 would turn into "5e-05".
+        return num2words(Decimal(f"{m.group(1)}.{m.group(2).rstrip('0') or '0'}"), lang="ru")
+
     def full_date(m):
         day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
         if not (1 <= day <= 31 and 1 <= month <= 12):
@@ -114,7 +121,7 @@ def spell_numbers(text):
         form = SUFFIX_FORM[ending]
         following = re.match(r"\s+([а-яё]{3,})", m.string[m.end():], re.I)
         following = following.group(1).lower() if following else ""
-        if ending in ("й", "ой") and re.search(r"[аеиоуыюя]$", following):
+        if ending in ("й", "ой") and following not in NOT_A_NOUN and re.search(r"[аеиоуыюя]$", following):
             form = {"case": "g", "gender": "f"}  # "в 5-й армии", but "5-й этаж"
         elif ending == "е" and value % 10 == 0 and (value >= 100 or following.startswith("год")):
             form = {"plural": True}  # "в 1970-е", "90-е годы", but "3-е место"
@@ -130,8 +137,8 @@ def spell_numbers(text):
     text = re.sub(r"(\d+(?:[.,]\d+)?)\s*%", percent, text)
     # "1990-х", "5-й", "21-го"; the one-letter endings only right after the hyphen: "в 1945 - я родился"
     text = re.sub(r"\b(\d{1,9})(?:\s*-\s*(ый|ой|ий|й|го|му|м|х)|-(ая|ое|ые|ую|ых|ом|ми|я|е|ю))(?![а-яё])", suffixed, text)
-    text = re.sub(r"\b(\d{1,3}(?:[ \u00a0\u202f]\d{3})+)\b", cardinal, text)  # "10 000"
-    text = re.sub(r"(?<![\d.,])(\d{1,9})[.,](\d{1,6})(?![.,]?\d)", lambda m: num2words(float(f"{m.group(1)}.{m.group(2)}"), lang="ru"), text)
+    text = re.sub(r"\b(\d{1,3}(?:[ \u00a0\u202f]\d{3})+)\b", lambda m: re.sub(r"\D", "", m.group()), text)  # "10 000"
+    text = re.sub(r"(?<![\d.,])(\d{1,9})[.,](\d{1,6})(?![.,]?\d)", decimal, text)
     return re.sub(r"\d+", cardinal, text)
 
 
@@ -156,6 +163,9 @@ if sys.argv[1:] == ["--check"]:
         ("экономист XIX в., в XX в.", "экономист девятнадцатого века, в двадцатом веке"),
         ("в 1941–1945 гг.", "в тысяча девятьсот сорок первом — тысяча девятьсот сорок пятом годах"),
         ("100 г. масла", "сто граммов масла"),
+        ("Добавить 100 г. масла", "Добавить сто граммов масла"),
+        ("5-й или 6-й", "пятый или шестой"),
+        ("17 000,5 и 0,00005", "семнадцать тысяч целых пять десятых и ноль целых пять стотысячных"),
         ("в 400 г. армия", "в четырёхсотом году армия"),
         ("22.06.1941", "двадцать второго июня тысяча девятьсот сорок первого года"),
         ("1-я армия, 2-е издание", "первая армия, второе издание"),
@@ -215,8 +225,9 @@ with wave.open(out_path, "wb") as wav:
         previous = a
         spoken = []
         # Past about 1,000 characters Silero gives up: a run without punctuation goes in parts.
-        for part in textwrap.wrap(spell_numbers(text[a:b]), 800):
-            if not re.search(r"[а-яё]", part, re.I):
+        # "**" and "^" are its own markup for stress: in a book they are footnote marks.
+        for part in textwrap.wrap(re.sub(r"\*{2,}|\^", " ", spell_numbers(text[a:b])), 800):
+            if not re.search(r"[а-я]", part, re.I):  # "ё" alone does not count: it cannot say it
                 continue  # it knows only Russian letters: "* * *" and foreign words are passed over
             try:
                 spoken.append(model.apply_tts(text=part, speaker=speaker, sample_rate=rate).numpy())

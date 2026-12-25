@@ -262,6 +262,19 @@ struct PlaybackFixesTests {
         }
         #expect(library.books[0].chapters[0].resumePosition == 0)
 
+        // Left at the end of a chapter for another book, the first one keeps that it is finished.
+        var other = book([chapter(1, audio: URL(fileURLWithPath: try #require(chapters[0].audioPath)))])
+        other.title = "Other"
+        library.books.append(other)
+        playback.sleepTimer = .endOfChapter
+        playback.play(bookID: id, chapter: chapters[0], speed: 1)
+        try await wait { playback.sleepTimer == .off }
+        playback.play(bookID: other.id, chapter: other.chapters[0], speed: 1)
+        #expect((library.books[0].chapters[0].resumePosition ?? 0) > 0.5)
+
+        playback.sleepTimer = .endOfChapter
+        playback.play(bookID: id, chapter: chapters[1], speed: 1)
+        try await wait { playback.sleepTimer == .off }
         playback.togglePlayPause()
         #expect(playback.isPlaying)
         #expect((library.books[0].chapters[1].resumePosition ?? 1) < 0.3)

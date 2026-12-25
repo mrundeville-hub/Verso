@@ -129,10 +129,10 @@ final class LibraryStore {
             return (files ?? []).filter { $0.lastPathComponent != "cover" }
         }
         func isUntouched(_ book: Book) -> Bool {
-            book.chapters.allSatisfy { $0.audioPath == nil && $0.status == .pending }
+            book.chapters.allSatisfy { $0.audioPath == nil && $0.status == .pending && ($0.resumePosition ?? 0) == 0 }
                 && generatedFiles(book).allSatisfy { $0.pathExtension == "json" }
         }
-        let candidates = books.filter { $0.sourcePath != nil && ($0.coverPath == nil || isUntouched($0)) }
+        let candidates = books.filter { $0.sourcePath != nil }
         var readAny = false
 
         for candidate in candidates {

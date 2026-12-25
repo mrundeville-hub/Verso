@@ -275,7 +275,7 @@ private struct EPUBBookParser {
         for itemID in package.spineIDs {
             guard let href = package.manifest[itemID] else { continue }
             let path = normalizedEPUBPath(basePath: basePath, href: href)
-            guard !encrypted.contains(path) else { throw BookImportError.copyProtected }
+            guard !encrypted.contains(path.lowercased()) else { throw BookImportError.copyProtected }
             guard let data = try? data(named: path, in: archive), let html = TextCleaner.decodeHTML(data) else {
                 missing.append(path)
                 continue
@@ -296,8 +296,9 @@ private struct EPUBBookParser {
 
         // Some books keep every footnote as its own tiny numbered file at the end, each listed
         // in the contents ("1", "2", … "1467"). Those are notes, not chapters to read aloud.
-        // The tail is cut where it becomes at least nine tenths such files, if the pages before it
-        // refer to it: numbered psalms or poems are not referred to, except from a contents page.
+        // The tail is cut where it becomes at least nine tenths such files, if it is a small part of
+        // the text or the chapters refer to it: numbered psalms or poems are the book itself, and
+        // only a contents page refers to them.
         if usesContents {
             let isNote = files.map { file in
                 guard let title = file.title else { return false }
@@ -319,7 +320,12 @@ private struct EPUBBookParser {
                     return notes.contains(((target.removingPercentEncoding ?? target) as NSString).lastPathComponent)
                 }
             }
-            if Set(referringPages.map(\.path)).count >= 2 { files.removeSubrange(tailStart...) }
+            func length(_ part: ArraySlice<(path: String, title: String?, html: String, text: String)>) -> Int {
+                part.reduce(0) { $0 + $1.text.count }
+            }
+            if referringPages.count >= 2 || length(files[tailStart...]) * 5 < length(files[...]) {
+                files.removeSubrange(tailStart...)
+            }
         }
 
         var chapters: [Chapter] = []
@@ -447,7 +453,7 @@ private struct EPUBBookParser {
     /// that are otherwise open, so what counts is whether the text is on the list.
     private func encryptedPaths(in archive: Archive) -> Set<String> {
         guard let data = try? data(named: "META-INF/encryption.xml", in: archive) else { return [] }
-        return Set(parseXML(data) { EPUBEncryptionParser() }.delegate.uris.map { normalizedEPUBPath(basePath: "", href: $0) })
+        return Set(parseXML(data) { EPUBEncryptionParser() }.delegate.uris.map { normalizedEPUBPath(basePath: "", href: $0).lowercased() })
     }
 
     private func normalizedEPUBPath(basePath: String, href: String) -> String {
