@@ -101,12 +101,8 @@ final class LibraryPersistenceService: @unchecked Sendable { // `lock` guards wh
         var filedIDs = try bookIDs(in: booksURL)
         if list == nil {
             // The folder alone may be only a part, left by a restore that was interrupted.
-            filedIDs.formUnion(try bookIDs(in: booksBackupURL))
-            if filedIDs.isEmpty, let old = try? read(LibraryList.self, at: oldBackupURL), !old.books.isEmpty {
-                try FileManager.default.copyItem(at: oldBackupURL, to: fileURL) // whole until the split ends
-                list = old
-                notices.append("The library was restored from the last copy of it.")
-            }
+            let copiedIDs = try bookIDs(in: booksBackupURL)
+            filedIDs.formUnion(copiedIDs.isEmpty ? Set(oldBooks().map(\.id)) : copiedIDs)
         }
 
         var books = list?.books ?? []
@@ -160,7 +156,7 @@ final class LibraryPersistenceService: @unchecked Sendable { // `lock` guards wh
         var books: [Book] = []
         var restored: [String] = []
         var lost = 0
-        lazy var oldBooks = (try? read(LibraryList.self, at: oldBackupURL))?.books ?? []
+        lazy var oldBooks = oldBooks()
         for id in ids {
             let url = file(of: id, in: booksURL)
             do {
@@ -187,6 +183,10 @@ final class LibraryPersistenceService: @unchecked Sendable { // `lock` guards wh
         return books
     }
 
+    private func oldBooks() -> [Book] {
+        (try? read(LibraryList.self, at: oldBackupURL))?.books ?? []
+    }
+
     private func file(of id: Book.ID, in folder: URL) -> URL {
         folder.appending(path: "\(id.uuidString).json")
     }
@@ -210,14 +210,17 @@ final class LibraryPersistenceService: @unchecked Sendable { // `lock` guards wh
         return name
     }
 
-    /// Copied beside the old copy, which goes only when the new one is there. On APFS a copy is a
-    /// clone: it takes no time or space.
+    /// Copied beside the old copy, then swapped with it in one step: there is always a whole one.
+    /// On APFS a copy is a clone: it takes no time or space.
     private func keepCopy(of url: URL, at copyURL: URL) {
         let freshURL = copyURL.appendingPathExtension("new")
         try? FileManager.default.removeItem(at: freshURL)
         guard (try? FileManager.default.copyItem(at: url, to: freshURL)) != nil else { return }
-        try? FileManager.default.removeItem(at: copyURL)
-        try? FileManager.default.moveItem(at: freshURL, to: copyURL)
+        if renamex_np(freshURL.path, copyURL.path, UInt32(RENAME_SWAP)) == 0 {
+            try? FileManager.default.removeItem(at: freshURL)
+        } else { // there was no old copy
+            try? FileManager.default.moveItem(at: freshURL, to: copyURL)
+        }
     }
 }
 
