@@ -141,4 +141,12 @@ struct CommandPreset: Identifiable {
     ].filter { !$0.presets.isEmpty }
 
     static let all: [CommandPreset] = groups.flatMap(\.presets)
+
+    /// The preset a saved command came from, wherever the project or the app was at the time.
+    static func matching(_ command: String, in presets: [CommandPreset]) -> CommandPreset? {
+        func withoutFolders(_ command: String) -> String {
+            command.replacingOccurrences(of: #"'[^']*/(\.tools|script)/"#, with: "'$1/", options: .regularExpression)
+        }
+        return presets.first { withoutFolders($0.command) == withoutFolders(command) }
+    }
 }

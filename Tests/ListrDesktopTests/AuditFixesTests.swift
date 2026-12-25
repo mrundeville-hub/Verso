@@ -211,4 +211,56 @@ struct PlaybackFixesTests {
         #expect(abs((library.books[0].chapters[0].resumePosition ?? 0) - 0.3) < 0.05)
         #expect(library.books[0].lastChapterID == chapters[1].id)
     }
+    @Test("a chapter left at its end after the sleep timer, by next or by play on the last one, starts over later")
+    func sleepAtChapterEnd() async throws {
+        guard ProcessInfo.processInfo.environment["CI"] == nil else { return } // needs an audio device
+        let (playback, library, chapters) = try player()
+        let id = library.books[0].id
+        for chapter in chapters {
+            playback.sleepTimer = .endOfChapter
+            playback.play(bookID: id, chapter: chapter, speed: 1) // the second time round this is [next]
+            try await wait { playback.sleepTimer == .off }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(playback.progress == 1) // stays at the end, and a quit keeps that
+        }
+        #expect(library.books[0].chapters[0].resumePosition == 0)
+
+        playback.togglePlayPause()
+        #expect(playback.isPlaying)
+        #expect((library.books[0].chapters[1].resumePosition ?? 1) < 0.3)
+        playback.stop()
+    }
+}
+
+@Suite("Voices after the project folder has moved")
+struct MovedVoicesTests {
+    @Test("saved paths and commands follow it; anything else is left alone")
+    func follows() throws {
+        let root = try folder()
+        let model = root.appending(path: ".tools/piper-voices/irina.onnx")
+        try FileManager.default.createDirectory(at: model.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: model)
+        #expect(ConversionStore.relocated("/gone/.tools/piper-voices/irina.onnx", to: root) == model.path)
+        #expect(ConversionStore.relocated("/gone/.tools/piper-voices/other.onnx", to: root) == "/gone/.tools/piper-voices/other.onnx")
+        #expect(ConversionStore.relocated("/usr/local/bin/piper", to: root) == "/usr/local/bin/piper")
+
+        func silero(_ root: String, _ voice: String) -> String {
+            "'\(root)/.tools/silero-venv/bin/python' '\(root)/script/silero_tts.py' {text_file} {output} \(voice)"
+        }
+        let presets = ["baya", "xenia"].map { CommandPreset(id: $0, name: $0, command: silero("/new place", $0), fileExtension: "wav") }
+        #expect(CommandPreset.matching(silero("/gone", "xenia"), in: presets)?.id == "xenia")
+        #expect(CommandPreset.matching(silero("/gone", "xenia") + " --slow", in: presets) == nil)
+        #expect(CommandPreset.matching("", in: presets) == nil)
+    }
+
+    @Test("a command written before any voice was chosen stays the voice")
+    func keepsCommand() throws {
+        let name = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("say {text_file} {output}", forKey: "conversion.customCommand")
+        let store = ConversionStore(defaults: defaults)
+        #expect(store.selectedEngine == .custom)
+        #expect(store.customCommand == "say {text_file} {output}")
+    }
 }

@@ -94,11 +94,8 @@ final class LibraryStore {
                 return try persistence.loadOrRecover()
             }.value
             persistenceError = notice
-            let importedMeanwhile = books
-            books = importedMeanwhile + repairPersistedBooks(persisted.books)
-            selectedBookID = [importedMeanwhile.first?.id, persisted.selectedBookID].compactMap(\.self).first { selectedID in
-                books.contains { $0.id == selectedID }
-            } ?? books.first?.id
+            books = repairPersistedBooks(persisted.books)
+            selectedBookID = books.first { $0.id == persisted.selectedBookID }?.id ?? books.first?.id
             canSave = true
 
             if persisted.schemaVersion < PersistedLibrary.currentSchemaVersion || books != persisted.books {
@@ -184,6 +181,8 @@ final class LibraryStore {
             let imported = try await Task.detached(priority: .userInitiated) {
                 try BookImportService().importBook(from: url)
             }.value
+            // The library has to be there first: a book already in it would come in twice.
+            while isLoading { try await Task.sleep(for: .milliseconds(50)) }
             if books.contains(where: { $0.title == imported.title && $0.author == imported.author }) {
                 throw BookImportError.alreadyInLibrary(imported.title)
             }

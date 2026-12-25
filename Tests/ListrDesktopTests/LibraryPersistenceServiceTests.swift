@@ -88,7 +88,8 @@ struct LibraryPersistenceServiceTests {
 
         let store = LibraryStore(
             persistence: LibraryPersistenceService(fileURL: fileURL),
-            ttsService: FakeTTSServiceForPersistence()
+            ttsService: FakeTTSServiceForPersistence(),
+            audioRootURL: directory.url
         )
 
         await store.loadPersistedLibraryIfNeeded()
@@ -152,6 +153,48 @@ struct LibraryPersistenceServiceTests {
         #expect(try service.load().books.map(\.title) == ["Kept"])
         let damaged = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.url.path).first { $0.hasPrefix("library.damaged-") })
         #expect(try String(contentsOf: directory.url.appending(path: damaged), encoding: .utf8) == #"{"books": [trunc"#)
+    }
+
+    @Test("a library file that is gone comes back from the copy, which a failed new copy does not cost")
+    func restoresMissingLibrary() throws {
+        let directory = try TemporaryDirectory()
+        let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
+        #expect(try service.loadOrRecover().notice == nil) // the first launch ever
+        for title in ["Old", "Kept"] { // the second copy replaces the first
+            try service.save(PersistedLibrary(books: [book(title)], selectedBookID: nil))
+            _ = try service.loadOrRecover()
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.url.path).sorted() == ["library.backup.json", "library.json"])
+        try FileManager.default.removeItem(at: service.fileURL)
+
+        let (library, notice) = try service.loadOrRecover()
+
+        #expect(library.books.map(\.title) == ["Kept"])
+        #expect(notice?.contains("missing") == true)
+        #expect(try service.load().books.map(\.title) == ["Kept"])
+    }
+
+    @MainActor
+    @Test("a book imported while the library is still loading is not added twice")
+    func importDuringLoad() async throws {
+        let directory = try TemporaryDirectory()
+        let source = directory.url.appending(path: "Kept.txt")
+        try "Some text.".write(to: source, atomically: true, encoding: .utf8)
+        let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
+        let first = LibraryStore(persistence: nil, audioRootURL: directory.url)
+        await first.importBook(from: source)
+        try service.save(PersistedLibrary(books: first.books, selectedBookID: nil))
+
+        let store = LibraryStore(persistence: service, audioRootURL: directory.url)
+        store.isLoading = true // a slow disk
+        let importing = Task { await store.importBook(from: source) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(store.books.isEmpty)
+        await store.loadPersistedLibraryIfNeeded()
+        await importing.value
+
+        #expect(store.books.count == 1)
+        #expect(store.importError != nil)
     }
 
     @MainActor
