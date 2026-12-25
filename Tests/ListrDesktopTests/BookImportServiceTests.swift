@@ -346,8 +346,8 @@ extension BookImportServiceTests {
         #expect(try BookImportService().importBook(from: url).chapters.count == 31)
     }
 
-    @Test("a small tail of numbered notes is dropped, also when nothing links to it")
-    func dropsUnlinkedNotes() throws {
+    @Test("short numbered chapters at the end of a long book are kept when nothing links to them")
+    func keepsShortNumberedEnding() throws {
         let directory = try TemporaryDirectory()
         let url = directory.url.appending(path: "notes.epub")
         let archive = try Archive(url: url, accessMode: .create)
@@ -360,7 +360,7 @@ extension BookImportServiceTests {
         try archive.addData("t.ncx", "<ncx><navMap>\(ids.map { "<navPoint><navLabel><text>\($0)</text></navLabel><content src=\"\($0).xhtml\"/></navPoint>" }.joined())</navMap></ncx>")
         for id in ids { try archive.addData("\(id).xhtml", "<p>\(String(repeating: "Text. ", count: id.count == 3 ? 500 : 3))</p>") }
 
-        #expect(try BookImportService().importBook(from: url).chapters.map(\.title) == ["One", "Two"])
+        #expect(try BookImportService().importBook(from: url).chapters.count == 27)
     }
 
     @Test("a UTF-8 book with one bad byte stays Russian")
