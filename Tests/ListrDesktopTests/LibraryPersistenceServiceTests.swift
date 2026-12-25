@@ -25,10 +25,9 @@ struct LibraryPersistenceServiceTests {
         )
 
         try service.save(PersistedLibrary(books: [book], selectedBookID: selectedID))
-        let loaded = try service.load()
+        let loaded = try LibraryPersistenceService(fileURL: service.fileURL).loadOrRecover().library
 
         #expect(loaded.selectedBookID == selectedID)
-        #expect(loaded.schemaVersion == PersistedLibrary.currentSchemaVersion)
         #expect(loaded.books.count == 1)
         #expect(loaded.books[0].title == "Saved Book")
         #expect(loaded.books[0].chapters[0].text == "Chapter text")
@@ -38,11 +37,11 @@ struct LibraryPersistenceServiceTests {
     func rejectsFutureSchemaVersion() throws {
         let directory = try TemporaryDirectory()
         let fileURL = directory.url.appending(path: "library.json")
-        try #"{"schemaVersion": 2, "books": []}"#.write(to: fileURL, atomically: true, encoding: .utf8)
+        try #"{"schemaVersion": 3, "books": []}"#.write(to: fileURL, atomically: true, encoding: .utf8)
         let service = LibraryPersistenceService(fileURL: fileURL)
 
         #expect(throws: LibraryPersistenceService.UnsupportedSchemaError.self) {
-            try service.load()
+            try service.loadOrRecover()
         }
     }
 
@@ -143,7 +142,7 @@ struct LibraryPersistenceServiceTests {
 
         LibraryStore(persistence: service, audioRootURL: directory.url).prepareToQuit()
 
-        #expect(try service.load().books.map(\.title) == ["Kept"])
+        #expect(try service.loadOrRecover().library.books.map(\.title) == ["Kept"])
     }
 
     @MainActor
@@ -151,7 +150,7 @@ struct LibraryPersistenceServiceTests {
     func newerLibraryIsUntouched() async throws {
         let directory = try TemporaryDirectory()
         let fileURL = directory.url.appending(path: "library.json")
-        let newer = #"{"schemaVersion": 2, "books": []}"#
+        let newer = #"{"schemaVersion": 3, "books": []}"#
         try newer.write(to: fileURL, atomically: true, encoding: .utf8)
         let store = LibraryStore(persistence: LibraryPersistenceService(fileURL: fileURL), audioRootURL: directory.url)
 
@@ -163,42 +162,95 @@ struct LibraryPersistenceServiceTests {
     }
 
     @MainActor
-    @Test("a damaged library comes back from the copy of the last launch, and is kept aside")
-    func restoresDamagedLibrary() async throws {
+    @Test("a damaged or missing book comes back from the copy of the last launch, and the others are as they were")
+    func restoresDamagedBook() async throws {
         let directory = try TemporaryDirectory()
-        let fileURL = directory.url.appending(path: "library.json")
-        let service = LibraryPersistenceService(fileURL: fileURL)
-        try service.save(PersistedLibrary(books: [book("Kept")], selectedBookID: nil))
+        let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
+        let books = [book("Whole"), book("Damaged"), book("Gone")]
+        try service.save(PersistedLibrary(books: books, selectedBookID: nil))
         _ = try service.loadOrRecover() // the last launch
-        try Data(#"{"books": [trunc"#.utf8).write(to: fileURL)
+        try Data(#"{"title": "trunc"#.utf8).write(to: file(of: books[1], in: directory))
+        try FileManager.default.removeItem(at: file(of: books[2], in: directory))
 
         let store = LibraryStore(persistence: service, audioRootURL: directory.url)
         await store.loadPersistedLibraryIfNeeded()
-        store.prepareToQuit()
 
-        #expect(store.persistenceError?.contains("restored") == true)
-        #expect(try service.load().books.map(\.title) == ["Kept"])
-        let damaged = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.url.path).first { $0.hasPrefix("library.damaged-") })
-        #expect(try String(contentsOf: directory.url.appending(path: damaged), encoding: .utf8) == #"{"books": [trunc"#)
+        #expect(store.persistenceError?.contains("“Damaged”, “Gone”") == true)
+        #expect(store.books.map(\.title) == ["Whole", "Damaged", "Gone"])
+        let kept = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.url.appending(path: "Books").path).first { $0.contains(".damaged-") })
+        #expect(try String(contentsOf: directory.url.appending(path: "Books/\(kept)"), encoding: .utf8) == #"{"title": "trunc"#)
+        let again = try LibraryPersistenceService(fileURL: service.fileURL).loadOrRecover()
+        #expect(again.library.books.map(\.title) == ["Whole", "Damaged", "Gone"])
+        #expect(again.notice == nil)
     }
 
-    @Test("a library file that is gone comes back from the copy, which a failed new copy does not cost")
-    func restoresMissingLibrary() throws {
+    @Test("without its list, or without the folder of books, the library is still whole", arguments: ["damaged list", "no list", "no books", "nothing but the copy"])
+    func survivesLostParts(lost: String) throws {
         let directory = try TemporaryDirectory()
         let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
         #expect(try service.loadOrRecover().notice == nil) // the first launch ever
-        for title in ["Old", "Kept"] { // the second copy replaces the first
-            try service.save(PersistedLibrary(books: [book(title)], selectedBookID: nil))
-            _ = try service.loadOrRecover()
+        var older = book("Older")
+        older.addedAt = Date(timeIntervalSince1970: 0)
+        try service.save(PersistedLibrary(books: [book("Newer"), older], selectedBookID: nil))
+        _ = try service.loadOrRecover()
+        if lost == "damaged list" { try Data("{".utf8).write(to: service.fileURL) }
+        if lost == "no list" || lost == "nothing but the copy" { try FileManager.default.removeItem(at: service.fileURL) }
+        if lost == "no books" || lost == "nothing but the copy" { try FileManager.default.removeItem(at: directory.url.appending(path: "Books")) }
+
+        #expect(try service.loadOrRecover().library.books.map(\.title) == ["Newer", "Older"])
+        #expect(try service.loadOrRecover().notice == nil)
+    }
+
+    @Test("a library in one file is split into books, and stays whole as a copy")
+    func splitsOldLibrary() throws {
+        let directory = try TemporaryDirectory()
+        let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
+        let books = [book("One"), book("Two")]
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let old = Data(#"{"schemaVersion": 1, "selectedBookID": "\#(books[1].id)", "books": \#(String(decoding: try encoder.encode(books), as: UTF8.self))}"#.utf8)
+        try old.write(to: service.fileURL)
+        // Nothing can be written: the old file has to stay as it is.
+        let blocker = directory.url.appending(path: "Books")
+        try Data().write(to: blocker)
+        #expect(throws: (any Error).self) { try service.loadOrRecover() }
+        #expect(try Data(contentsOf: service.fileURL) == old)
+        try FileManager.default.removeItem(at: blocker)
+
+        for _ in 1...2 { // the launch that splits it, and the next one
+            let (library, notice) = try service.loadOrRecover()
+            #expect(library.books.map(\.title) == ["One", "Two"])
+            #expect(library.selectedBookID == books[1].id)
+            #expect(notice == nil)
         }
-        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.url.path).sorted() == ["library.backup.json", "library.json"])
-        try FileManager.default.removeItem(at: service.fileURL)
+        #expect(try Data(contentsOf: service.fileURL).count < 500)
+        #expect(try Data(contentsOf: directory.url.appending(path: "library.backup.json")) == old)
 
+        // A version 1 library that is damaged comes back from its copy.
+        for name in ["Books", "Books.backup"] { try FileManager.default.removeItem(at: directory.url.appending(path: name)) }
+        try old.dropLast(9).write(to: service.fileURL)
         let (library, notice) = try service.loadOrRecover()
+        #expect(library.books.map(\.title) == ["One", "Two"])
+        #expect(notice?.contains("damaged") == true && notice?.contains("restored") == true)
+    }
 
-        #expect(library.books.map(\.title) == ["Kept"])
-        #expect(notice?.contains("missing") == true)
-        #expect(try service.load().books.map(\.title) == ["Kept"])
+    @Test("a save writes only the book that changed, and a removed book does not come back")
+    func savesOnlyWhatChanged() throws {
+        let directory = try TemporaryDirectory()
+        let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
+        var books = [book("Same"), book("Changed"), book("Removed")]
+        try service.save(PersistedLibrary(books: books, selectedBookID: nil))
+        let marker = Data("not written again".utf8)
+        try marker.write(to: file(of: books[0], in: directory))
+        try marker.write(to: service.fileURL)
+
+        books[1].title = "New title"
+        try service.save(PersistedLibrary(books: books, selectedBookID: nil))
+        #expect(try Data(contentsOf: file(of: books[0], in: directory)) == marker)
+        #expect(try Data(contentsOf: service.fileURL) == marker)
+
+        try service.save(PersistedLibrary(books: [books[1]], selectedBookID: nil))
+        #expect(try service.loadOrRecover().library.books.map(\.title) == ["New title"])
     }
 
     @MainActor
@@ -251,6 +303,10 @@ struct LibraryPersistenceServiceTests {
         for _ in 0..<100 where store.persistenceError == nil { try await Task.sleep(for: .milliseconds(20)) }
 
         #expect(store.persistenceError?.contains("could not be saved") == true)
+    }
+
+    private func file(of book: Book, in directory: TemporaryDirectory) -> URL {
+        directory.url.appending(path: "Books/\(book.id.uuidString).json")
     }
 
     private func book(_ title: String, id: UUID = UUID()) -> Book {

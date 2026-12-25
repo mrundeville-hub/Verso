@@ -1,44 +1,52 @@
 import Foundation
 
-struct PersistedLibrary: Codable, Sendable {
-    static let currentSchemaVersion = 1
-
-    var schemaVersion: Int = currentSchemaVersion
+struct PersistedLibrary: Sendable {
     var books: [Book]
     var selectedBookID: Book.ID?
+}
 
-    init(
-        schemaVersion: Int = Self.currentSchemaVersion,
-        books: [Book],
-        selectedBookID: Book.ID?
-    ) {
-        self.schemaVersion = schemaVersion
-        self.books = books
-        self.selectedBookID = selectedBookID
-    }
+/// What `library.json` holds: the books in their order. Each book is in a file of its own.
+private struct LibraryList: Codable, Equatable {
+    static let currentSchemaVersion = 2
+
+    var bookIDs: [Book.ID]
+    var selectedBookID: Book.ID?
+    /// Version 1 kept every book here. It is still written, empty: without it, older versions of
+    /// the app would take this file for a damaged one, not for a newer one.
+    var books: [Book] = []
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion
-        case books
-        case selectedBookID
+        case schemaVersion, bookIDs, selectedBookID, books
+    }
+
+    init(_ library: PersistedLibrary) {
+        bookIDs = library.books.map(\.id)
+        selectedBookID = library.selectedBookID
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 0
-        books = try container.decode([Book].self, forKey: .books)
+        let schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 0
+        guard schemaVersion <= Self.currentSchemaVersion else {
+            throw LibraryPersistenceService.UnsupportedSchemaError(foundVersion: schemaVersion)
+        }
+        bookIDs = try container.decodeIfPresent([Book.ID].self, forKey: .bookIDs) ?? []
         selectedBookID = try container.decodeIfPresent(Book.ID.self, forKey: .selectedBookID)
+        books = try container.decode([Book].self, forKey: .books)
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(Self.currentSchemaVersion, forKey: .schemaVersion)
-        try container.encode(books, forKey: .books)
+        try container.encode(bookIDs, forKey: .bookIDs)
         try container.encodeIfPresent(selectedBookID, forKey: .selectedBookID)
+        try container.encode(books, forKey: .books)
     }
 }
 
-struct LibraryPersistenceService: Sendable {
+/// The library on disk: `library.json` lists the books, `Books/<id>.json` is one book with its text.
+/// `Books.backup` is a copy of that folder from the last launch.
+final class LibraryPersistenceService: @unchecked Sendable { // `lock` guards what changes
     struct UnsupportedSchemaError: LocalizedError {
         let foundVersion: Int
 
@@ -48,77 +56,171 @@ struct LibraryPersistenceService: Sendable {
     }
 
     let fileURL: URL
+    private let booksURL: URL
+    private let booksBackupURL: URL
+    /// The whole library as version 1 left it. Never changed again once the books have their own files.
+    private let oldBackupURL: URL
+
+    private let lock = NSLock()
+    /// What the disk holds, so that a save writes only what differs from it.
+    private var savedBooks: [Book.ID: Book] = [:]
+    private var savedList: LibraryList?
+
+    init(fileURL: URL) {
+        self.fileURL = fileURL
+        let folder = fileURL.deletingLastPathComponent()
+        booksURL = folder.appending(path: "Books")
+        booksBackupURL = folder.appending(path: "Books.backup")
+        oldBackupURL = folder.appending(path: "library.backup.json")
+    }
 
     static var applicationSupport: LibraryPersistenceService {
         let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return LibraryPersistenceService(fileURL: baseURL.appending(path: "ListrDesktop/library.json"))
     }
 
-    func load() throws -> PersistedLibrary {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            return PersistedLibrary(books: [], selectedBookID: nil)
-        }
-
-        let data = try Data(contentsOf: fileURL)
-        let persisted = try JSONDecoder.listr.decode(PersistedLibrary.self, from: data)
-        if persisted.schemaVersion > PersistedLibrary.currentSchemaVersion {
-            throw UnsupportedSchemaError(foundVersion: persisted.schemaVersion)
-        }
-        // ponytail: current schema is 1; add step-up migrations here when version 2 exists
-        return persisted
-    }
-
-    /// `load`, keeping a copy of every library that opened, and falling back on that copy when the
-    /// file turns out damaged or is gone. The damaged file is renamed, never overwritten. `notice` is what the
-    /// user should know about it. Throws, touching nothing, when the file is a newer version's or
-    /// cannot be read at all.
+    /// Opens the library, and keeps a copy of it. A file that is damaged or gone is replaced from
+    /// the copy of the last launch; the damaged one is renamed, never overwritten. `notice` is what
+    /// the user should know about it. Throws, changing nothing, when the library is a newer
+    /// version's or a file cannot be read at all.
     func loadOrRecover() throws -> (library: PersistedLibrary, notice: String?) {
-        let folder = fileURL.deletingLastPathComponent()
-        let backupURL = folder.appending(path: "library.backup.json")
-        func restoreBackup() throws -> PersistedLibrary? {
-            guard let library = try? LibraryPersistenceService(fileURL: backupURL).load(), !library.books.isEmpty else { return nil }
-            try FileManager.default.copyItem(at: backupURL, to: fileURL)
-            return library
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        savedBooks = [:]
+        savedList = nil
+        var notices: [String] = []
 
-        if !FileManager.default.fileExists(atPath: fileURL.path), let library = try restoreBackup() {
-            return (library, "The library file was missing, so it was restored from the copy made at the last launch.")
-        }
+        var list: LibraryList?
         do {
-            let library = try load()
-            if !library.books.isEmpty {
-                // Copied beside the old backup, then renamed over it: a failed copy leaves the old one.
-                let freshURL = folder.appending(path: "library.backup.new.json")
-                try? FileManager.default.removeItem(at: freshURL)
-                if (try? FileManager.default.copyItem(at: fileURL, to: freshURL)) != nil { // a clone on APFS: takes no time or space
-                    rename(freshURL.path, backupURL.path)
-                }
-            }
-            return (library, nil)
-        } catch let damage as DecodingError {
-            let damagedURL = folder.appending(path: "library.damaged-\(Int(Date().timeIntervalSince1970)).json")
-            try FileManager.default.moveItem(at: fileURL, to: damagedURL)
-            let kept = "The damaged file is kept as \(damagedURL.lastPathComponent)."
+            list = try read(LibraryList.self, at: fileURL)
+            if list?.books.isEmpty == false { keepCopy(of: fileURL, at: oldBackupURL) }
+        } catch is DecodingError {
+            notices.append("The library file was damaged. It is kept as \(try setAside(fileURL)).")
+        }
 
-            guard let library = try restoreBackup() else {
-                return (PersistedLibrary(books: [], selectedBookID: nil), "The library file is damaged and has no backup yet. \(kept) \(damage.localizedDescription)")
+        var filedIDs = try bookIDs(in: booksURL)
+        if list == nil, filedIDs.isEmpty {
+            filedIDs = try bookIDs(in: booksBackupURL)
+            if filedIDs.isEmpty, let old = try? read(LibraryList.self, at: oldBackupURL), !old.books.isEmpty {
+                list = old
+                notices.append("The library was restored from the last copy of it.")
             }
-            return (library, "The library file was damaged, so it was restored from the copy made at the last launch. \(kept)")
+        }
+
+        var books = list?.books ?? []
+        if books.isEmpty {
+            let listedIDs = list?.bookIDs ?? []
+            // A file the list does not have is a book added just before a crash, or the list is gone.
+            let unlisted = try readBooks(filedIDs.subtracting(listedIDs), notices: &notices)
+            books = try unlisted.sorted { $0.addedAt > $1.addedAt } + readBooks(listedIDs, notices: &notices)
+        }
+
+        let library = PersistedLibrary(books: books, selectedBookID: list?.selectedBookID)
+        do {
+            // Gives each book of a version 1 library its own file, and puts back restored ones.
+            try write(library)
+            if !books.isEmpty { keepCopy(of: booksURL, at: booksBackupURL) }
+        } catch {
+            notices.append("The library could not be saved. \(error.localizedDescription)")
+        }
+        return (library, notices.isEmpty ? nil : notices.joined(separator: " "))
+    }
+
+    /// Writes the books that changed since the last load or save, and the list if it did.
+    func save(_ library: PersistedLibrary) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try write(library)
+    }
+
+    /// Books first, then the list, then the files of removed books: stopped anywhere, no book is
+    /// lost, and `library.json` of version 1 stays whole until every book has its own file.
+    private func write(_ library: PersistedLibrary) throws {
+        try FileManager.default.createDirectory(at: booksURL, withIntermediateDirectories: true)
+        for book in library.books where savedBooks[book.id] != book {
+            try JSONEncoder.listr.encode(book).write(to: file(of: book.id, in: booksURL), options: .atomic)
+            savedBooks[book.id] = book
+        }
+        let list = LibraryList(library)
+        if list != savedList {
+            try JSONEncoder.listr.encode(list).write(to: fileURL, options: .atomic)
+            savedList = list
+        }
+        for id in Set(savedBooks.keys).subtracting(list.bookIDs) {
+            let url = file(of: id, in: booksURL)
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            savedBooks[id] = nil
         }
     }
 
-    func save(_ library: PersistedLibrary) throws {
-        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // Written to a file of its own and renamed over the old one in one step: a quit or a second
-        // save midway never leaves the disk without a whole library.json.
-        try JSONEncoder.listr.encode(library).write(to: fileURL, options: .atomic)
+    /// The books of these files, or of their copies where a file is damaged or gone.
+    private func readBooks(_ ids: some Sequence<Book.ID>, notices: inout [String]) throws -> [Book] {
+        var books: [Book] = []
+        var restored: [String] = []
+        var lost = 0
+        for id in ids {
+            let url = file(of: id, in: booksURL)
+            do {
+                if let book = try read(Book.self, at: url) {
+                    books.append(book)
+                    savedBooks[id] = book
+                    continue
+                }
+            } catch is DecodingError {
+                notices.append("The file of a book was damaged. It is kept as Books/\(try setAside(url)).")
+            }
+            if let book = try? read(Book.self, at: file(of: id, in: booksBackupURL)) {
+                books.append(book)
+                restored.append("“\(book.title)”")
+            } else {
+                lost += 1
+            }
+        }
+        if !restored.isEmpty {
+            let titles = restored.prefix(3).joined(separator: ", ") + (restored.count > 3 ? " and \(restored.count - 3) more" : "")
+            notices.append("Restored from the copy made at the last launch: \(titles).")
+        }
+        if lost > 0 { notices.append("Books that could not be restored: \(lost). Import them again.") }
+        return books
+    }
+
+    private func file(of id: Book.ID, in folder: URL) -> URL {
+        folder.appending(path: "\(id.uuidString).json")
+    }
+
+    private func bookIDs(in folder: URL) throws -> Set<Book.ID> {
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        return Set(files.filter { $0.pathExtension == "json" }.compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) })
+    }
+
+    /// Nil when there is no such file.
+    private func read<Value: Decodable>(_ type: Value.Type, at url: URL) throws -> Value? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder.listr.decode(type, from: Data(contentsOf: url))
+    }
+
+    /// Renames a damaged file and returns its new name.
+    private func setAside(_ url: URL) throws -> String {
+        let name = "\(url.deletingPathExtension().lastPathComponent).damaged-\(Int(Date().timeIntervalSince1970)).json"
+        try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appending(path: name))
+        return name
+    }
+
+    /// Copied beside the old copy, which goes only when the new one is there. On APFS a copy is a
+    /// clone: it takes no time or space.
+    private func keepCopy(of url: URL, at copyURL: URL) {
+        let freshURL = copyURL.appendingPathExtension("new")
+        try? FileManager.default.removeItem(at: freshURL)
+        guard (try? FileManager.default.copyItem(at: url, to: freshURL)) != nil else { return }
+        try? FileManager.default.removeItem(at: copyURL)
+        try? FileManager.default.moveItem(at: freshURL, to: copyURL)
     }
 }
 
 private extension JSONEncoder {
     static var listr: JSONEncoder {
         let encoder = JSONEncoder()
-        // Compact: the file runs to ~100 MB, and pretty printing makes every save slower and bigger.
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }
