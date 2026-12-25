@@ -296,9 +296,9 @@ private struct EPUBBookParser {
 
         // Some books keep every footnote as its own tiny numbered file at the end, each listed
         // in the contents ("1", "2", … "1467"). Those are notes, not chapters to read aloud.
-        // The tail is cut where it becomes at least nine tenths such files, if it is a small part of
-        // the text or the chapters refer to it: numbered psalms or poems are the book itself, and
-        // only a contents page refers to them.
+        // The tail is cut where it becomes at least nine tenths such files, if the chapters refer
+        // to it: numbered psalms, poems or short chapters are the book itself, and only a contents
+        // page refers to them.
         if usesContents {
             let isNote = files.map { file in
                 guard let title = file.title else { return false }
@@ -320,12 +320,7 @@ private struct EPUBBookParser {
                     return notes.contains(((target.removingPercentEncoding ?? target) as NSString).lastPathComponent)
                 }
             }
-            func length(_ part: ArraySlice<(path: String, title: String?, html: String, text: String)>) -> Int {
-                part.reduce(0) { $0 + $1.text.count }
-            }
-            if referringPages.count >= 2 || length(files[tailStart...]) * 5 < length(files[...]) {
-                files.removeSubrange(tailStart...)
-            }
+            if referringPages.count >= 2 { files.removeSubrange(tailStart...) }
         }
 
         var chapters: [Chapter] = []
