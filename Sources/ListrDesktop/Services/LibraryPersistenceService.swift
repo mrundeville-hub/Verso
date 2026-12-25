@@ -99,9 +99,11 @@ final class LibraryPersistenceService: @unchecked Sendable { // `lock` guards wh
         }
 
         var filedIDs = try bookIDs(in: booksURL)
-        if list == nil, filedIDs.isEmpty {
-            filedIDs = try bookIDs(in: booksBackupURL)
+        if list == nil {
+            // The folder alone may be only a part, left by a restore that was interrupted.
+            filedIDs.formUnion(try bookIDs(in: booksBackupURL))
             if filedIDs.isEmpty, let old = try? read(LibraryList.self, at: oldBackupURL), !old.books.isEmpty {
+                try FileManager.default.copyItem(at: oldBackupURL, to: fileURL) // whole until the split ends
                 list = old
                 notices.append("The library was restored from the last copy of it.")
             }
@@ -158,6 +160,7 @@ final class LibraryPersistenceService: @unchecked Sendable { // `lock` guards wh
         var books: [Book] = []
         var restored: [String] = []
         var lost = 0
+        lazy var oldBooks = (try? read(LibraryList.self, at: oldBackupURL))?.books ?? []
         for id in ids {
             let url = file(of: id, in: booksURL)
             do {
@@ -169,7 +172,7 @@ final class LibraryPersistenceService: @unchecked Sendable { // `lock` guards wh
             } catch is DecodingError {
                 notices.append("The file of a book was damaged. It is kept as Books/\(try setAside(url)).")
             }
-            if let book = try? read(Book.self, at: file(of: id, in: booksBackupURL)) {
+            if let book = (try? read(Book.self, at: file(of: id, in: booksBackupURL))) ?? oldBooks.first(where: { $0.id == id }) {
                 books.append(book)
                 restored.append("“\(book.title)”")
             } else {
@@ -178,7 +181,7 @@ final class LibraryPersistenceService: @unchecked Sendable { // `lock` guards wh
         }
         if !restored.isEmpty {
             let titles = restored.prefix(3).joined(separator: ", ") + (restored.count > 3 ? " and \(restored.count - 3) more" : "")
-            notices.append("Restored from the copy made at the last launch: \(titles).")
+            notices.append("Restored from the last copy: \(titles).")
         }
         if lost > 0 { notices.append("Books that could not be restored: \(lost). Import them again.") }
         return books
