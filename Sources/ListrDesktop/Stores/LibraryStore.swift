@@ -94,7 +94,7 @@ final class LibraryStore {
                 var (library, notice) = try persistence.loadOrRecover()
                 let saved = library.books
                 library.books = Self.repaired(saved, audioRootURL: audioRootURL)
-                return (library, notice, library.schemaVersion < PersistedLibrary.currentSchemaVersion || library.books != saved)
+                return (library, notice, library.books != saved)
             }.value
             persistenceError = notice
             books = persisted.books
@@ -320,7 +320,7 @@ final class LibraryStore {
         saveLibrary()
     }
 
-    /// `force` writes it now (pause, quit); otherwise only every 30 s of playback.
+    /// `force` writes it now (pause, quit); otherwise only every 10 s of playback.
     func updatePlaybackPosition(bookID: Book.ID, chapterID: Chapter.ID, position: TimeInterval, force: Bool = false) {
         guard
             let bookIndex = books.firstIndex(where: { $0.id == bookID }),
@@ -329,11 +329,10 @@ final class LibraryStore {
             return
         }
 
-        // ponytail: the library file holds every chapter's text (~100 MB for a big library), so
-        // writing it is costly: every 30 s of playback, plus on pause and quit. Moving the texts
-        // out of library.json would make position saves cheap enough to do every few seconds.
+        // Each save writes the whole book with its text, up to several MB: often enough to lose
+        // little in a crash, not at every tick.
         let previous = books[bookIndex].chapters[chapterIndex].resumePosition ?? 0
-        guard force || position <= 0 || abs(position - previous) >= 30 else { return }
+        guard force || position <= 0 || abs(position - previous) >= 10 else { return }
         books[bookIndex].chapters[chapterIndex].resumePosition = max(position, 0)
         books[bookIndex].lastPlayedAt = .now
         books[bookIndex].lastChapterID = chapterID
