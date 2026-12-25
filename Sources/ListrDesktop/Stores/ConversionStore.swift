@@ -48,18 +48,25 @@ final class ConversionStore {
         let savedEngine = VoiceEngine(rawValue: defaults.string(forKey: Keys.selectedEngine) ?? "")
         selectedEngine = savedEngine ?? .system
         selectedSystemVoiceIdentifier = defaults.string(forKey: Keys.selectedSystemVoiceIdentifier) ?? ""
-        piperExecutablePath = defaults.string(forKey: Keys.piperExecutablePath) ?? Self.defaultPiperExecutablePath
-        piperModelPath = defaults.string(forKey: Keys.piperModelPath) ?? Self.defaultPiperModelPath
-        piperConfigPath = defaults.string(forKey: Keys.piperConfigPath) ?? Self.defaultPiperConfigPath
+        // The folder with the voices may have been moved since these were saved.
+        func savedPath(_ key: String) -> String? {
+            defaults.string(forKey: key).map { Self.relocated($0, to: Self.defaultProjectRoot) }
+        }
+        piperExecutablePath = savedPath(Keys.piperExecutablePath) ?? Self.defaultPiperExecutablePath
+        piperModelPath = savedPath(Keys.piperModelPath) ?? Self.defaultPiperModelPath
+        piperConfigPath = savedPath(Keys.piperConfigPath) ?? Self.defaultPiperConfigPath
         speed = defaults.object(forKey: Keys.speed) as? Double ?? 1.0
-        piperVoicesDirectory = defaults.string(forKey: Keys.piperVoicesDirectory)
+        piperVoicesDirectory = savedPath(Keys.piperVoicesDirectory)
             ?? Self.defaultPiperVoicesDirectory
-        customCommand = defaults.string(forKey: Keys.customCommand) ?? ""
+        let savedCommand = defaults.string(forKey: Keys.customCommand) ?? ""
+        customCommand = CommandPreset.matching(savedCommand, in: CommandPreset.all)?.command ?? savedCommand
         customOutputExtension = defaults.string(forKey: Keys.customOutputExtension) ?? "wav"
 
         if savedEngine == nil {
             // Nothing chosen yet: the best Russian voice installed here, the macOS one last.
-            if customCommand.isEmpty, let silero = CommandPreset.silero.first {
+            if !customCommand.isEmpty {
+                selectedEngine = .custom
+            } else if let silero = CommandPreset.silero.first {
                 customCommand = silero.command
                 customOutputExtension = silero.fileExtension
                 selectedEngine = .custom
@@ -149,6 +156,13 @@ final class ConversionStore {
             customCommand: customCommand,
             customOutputExtension: customOutputExtension
         )
+    }
+
+    /// The same file under `root`, for a path into a `.tools` folder that is no longer there.
+    static func relocated(_ path: String, to root: URL) -> String {
+        guard !FileManager.default.fileExists(atPath: path), let tools = path.range(of: "/.tools/", options: .backwards) else { return path }
+        let moved = root.path + path[tools.lowerBound...]
+        return FileManager.default.fileExists(atPath: moved) ? moved : path
     }
 
     private static var defaultPiperExecutablePath: String {

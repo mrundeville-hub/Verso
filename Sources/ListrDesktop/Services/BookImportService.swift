@@ -364,7 +364,7 @@ private struct EPUBBookParser {
         var cuts: [(title: String?, start: String.Index)] = [(nil, html.startIndex)]
         for entry in entries {
             guard let fragment = entry.fragment else {
-                cuts[0].title = entry.title
+                if cuts.count == 1 { cuts[0].title = entry.title } // past the first cut it is not about the opening
                 continue
             }
             let pattern = #"<[^<>]*\b(?:id|name)\s*=\s*["']"# + NSRegularExpression.escapedPattern(for: fragment) + #"["']"#
@@ -588,7 +588,9 @@ private enum ChapterSplitter {
     static let longestChapter = 80_000
 
     /// A line that opens a chapter: "Глава 5. Буря", "Часть вторая", "Chapter IV", "# Title", "Эпилог".
-    private static let heading = #"(?i)^(?:#+\s+\S.*|(?:глава|часть|книга|chapter|part|book)\s+(?:\d+|[ivxlcdm]+|(?:перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят|[а-яё]+дцат|сороков)[а-яё]*|one|two|three|four|five|six|seven|eight|nine|ten)(?![\p{L}\p{N}]).{0,80}|(?:пролог|эпилог|предисловие|послесловие|введение|заключение|prologue|epilogue|introduction)[.:]?)$"#
+    /// Words may follow the number only the way a title does, after a mark or with a capital: "Книга первая
+    /// лежала на столе" is a sentence. "Глава первая, в которой…" is a title all the same.
+    private static let heading = #"(?i)^(?:#+\s+\S.*|(?:глава|часть|книга|chapter|part|book)\s+(?:\d+|[ivxlcdm]+|(?:перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят|[а-яё]+дцат|сороков)[а-яё]*|one|two|three|four|five|six|seven|eight|nine|ten)(?:-[а-яё]{1,3})?(?![\p{L}\p{N}])(?:\s*[.:)].{0,80}|,?\s+(?:в\s+котор|in\s+which).{0,80}|\s*(?:[-–—]\s*)?(?-i:[^\p{Ll}\s,;–—-]).{0,80})?|(?:пролог|эпилог|предисловие|послесловие|введение|заключение|prologue|epilogue|introduction)[.:]?)$"#
 
     /// Cuts a text without markup (one paragraph per line) into chapters at its heading lines.
     static func split(_ text: String) -> [Chapter] {

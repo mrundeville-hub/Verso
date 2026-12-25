@@ -69,17 +69,30 @@ struct LibraryPersistenceService: Sendable {
     }
 
     /// `load`, keeping a copy of every library that opened, and falling back on that copy when the
-    /// file turns out damaged. The damaged file is renamed, never overwritten. `notice` is what the
+    /// file turns out damaged or is gone. The damaged file is renamed, never overwritten. `notice` is what the
     /// user should know about it. Throws, touching nothing, when the file is a newer version's or
     /// cannot be read at all.
     func loadOrRecover() throws -> (library: PersistedLibrary, notice: String?) {
         let folder = fileURL.deletingLastPathComponent()
         let backupURL = folder.appending(path: "library.backup.json")
+        func restoreBackup() throws -> PersistedLibrary? {
+            guard let library = try? LibraryPersistenceService(fileURL: backupURL).load(), !library.books.isEmpty else { return nil }
+            try FileManager.default.copyItem(at: backupURL, to: fileURL)
+            return library
+        }
+
+        if !FileManager.default.fileExists(atPath: fileURL.path), let library = try restoreBackup() {
+            return (library, "The library file was missing, so it was restored from the copy made at the last launch.")
+        }
         do {
             let library = try load()
             if !library.books.isEmpty {
-                try? FileManager.default.removeItem(at: backupURL)
-                try? FileManager.default.copyItem(at: fileURL, to: backupURL) // a clone on APFS: takes no time or space
+                // Copied beside the old backup, then renamed over it: a failed copy leaves the old one.
+                let freshURL = folder.appending(path: "library.backup.new.json")
+                try? FileManager.default.removeItem(at: freshURL)
+                if (try? FileManager.default.copyItem(at: fileURL, to: freshURL)) != nil { // a clone on APFS: takes no time or space
+                    rename(freshURL.path, backupURL.path)
+                }
             }
             return (library, nil)
         } catch let damage as DecodingError {
@@ -87,10 +100,9 @@ struct LibraryPersistenceService: Sendable {
             try FileManager.default.moveItem(at: fileURL, to: damagedURL)
             let kept = "The damaged file is kept as \(damagedURL.lastPathComponent)."
 
-            guard let library = try? LibraryPersistenceService(fileURL: backupURL).load(), !library.books.isEmpty else {
+            guard let library = try restoreBackup() else {
                 return (PersistedLibrary(books: [], selectedBookID: nil), "The library file is damaged and has no backup yet. \(kept) \(damage.localizedDescription)")
             }
-            try FileManager.default.copyItem(at: backupURL, to: fileURL)
             return (library, "The library file was damaged, so it was restored from the copy made at the last launch. \(kept)")
         }
     }

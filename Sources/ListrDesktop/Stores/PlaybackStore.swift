@@ -94,7 +94,8 @@ final class PlaybackStore {
             if currentChapterID != chapter.id {
                 let newPlayer = try AVAudioPlayer(contentsOf: audioURL)
                 // Keep the spot in the chapter being left; one that has just ended starts over next time.
-                if elapsed < duration { reportPosition(force: true) }
+                if elapsed >= duration { elapsed = 0 }
+                reportPosition(force: true)
                 stopProgressUpdates()
                 player?.stop()
                 player = newPlayer
@@ -146,12 +147,12 @@ final class PlaybackStore {
         if player.isPlaying {
             player.pause()
             isPlaying = false
-            elapsed = player.currentTime
         } else {
             player.play()
             isPlaying = true
             startProgressUpdates()
         }
+        elapsed = player.currentTime // a finished chapter has started over
         publishNowPlaying()
         reportPosition(force: true)
     }
@@ -262,7 +263,7 @@ final class PlaybackStore {
         progressTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return } // one more tick would undo what stopped it
                 await MainActor.run {
                     guard let player = self.player else {
                         self.stopProgressUpdates()

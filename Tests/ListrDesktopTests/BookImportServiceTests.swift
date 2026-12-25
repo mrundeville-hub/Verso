@@ -255,6 +255,24 @@ extension BookImportServiceTests {
         #expect(chapters.map(\.index) == [1, 2, 3, 4])
     }
 
+    @Test("a short sentence that begins like a heading is not one", arguments: [
+        ("Глава 1", true), ("Глава 5. Буря", true), ("Глава 5. буря", true), ("Глава 5 Буря", true), ("Глава 5 — Буря", true),
+        ("Глава 5 «Буря»", true), ("Глава 2-я", true), ("ЧАСТЬ ВТОРАЯ", true), ("Часть вторая ВОЙНА", true), ("Глава IV", true),
+        ("Глава первая, в которой мы знакомимся с Винни-Пухом", true), ("Глава 5 (продолжение)", true), ("Chapter One: The Storm", true),
+        ("Книга первая лежала на столе", false), ("Книга первая  лежала на столе.", false), ("Часть вторая, как всегда, пропала.", false),
+        ("Книга первая — лучшая из всех.", false), ("Часть первых поселенцев погибла", false), ("Глава 5 была скучной", false),
+        ("Part two of the plan", false), ("Book one, she said, was better.", false), ("Часть 2-я была хуже", false)
+    ])
+    func tellsHeadingsFromSentences(line: String, isHeading: Bool) throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "book.txt")
+        try "Начало.\n\n\(line)\n\nДальше текст.".write(to: url, atomically: true, encoding: .utf8)
+
+        let chapters = try BookImportService().importBook(from: url).chapters
+
+        #expect(chapters.map(\.title) == (isHeading ? ["Beginning", line] : ["Chapter 1"]))
+    }
+
     @Test("TXT wrapped at a fixed width gets its paragraphs back")
     func unwrapsText() throws {
         let directory = try TemporaryDirectory()
@@ -297,8 +315,8 @@ extension BookImportServiceTests {
         <package><manifest><item id="n" href="t.ncx" media-type="application/x-dtbncx+xml"/><item id="a" href="a.xhtml"/></manifest>
         <spine toc="n"><itemref idref="a"/></spine></package>
         """)
-        try archive.addData("t.ncx", "<ncx><navMap>" + ["One", "Two", "Three"].map {
-            "<navPoint><navLabel><text>\($0)</text></navLabel><content src=\"a.xhtml#\($0)\"/></navPoint>"
+        try archive.addData("t.ncx", "<ncx><navMap>" + ["One", "Two", "", "Three"].map { // the "" one points at the file itself
+            "<navPoint><navLabel><text>\($0.isEmpty ? "Whole" : $0)</text></navLabel><content src=\"a.xhtml\($0.isEmpty ? "" : "#" + $0)\"/></navPoint>"
         }.joined() + "</navMap></ncx>")
         try archive.addData("a.xhtml", """
         <html><body><p>Dedication.</p><h2 id="One">One</h2><p>Don&rsquo;t.</p><div><h2 id='Two'>Two</h2><p>Caf&eacute;.</p></div>
