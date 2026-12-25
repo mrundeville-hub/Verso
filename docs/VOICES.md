@@ -7,8 +7,15 @@ then macOS. The only Russian voice macOS ships with is **Milena (Compact)**, App
 quality tier, so if books sound rough, that is the one reading. Three ways out, cheapest first.
 
 The neural voices live in a `.tools/` folder: in the project the app was built from, or, on a Mac
-without the project, in `~/Library/Application Support/ListrDesktop/.tools/`. Run the commands
-below from the folder that holds `.tools/`.
+without the project, in `~/Library/Application Support/ListrDesktop/.tools/`. It does not come with
+Verso: each neural voice below is installed with a few commands in Terminal, once. They need
+[uv](https://docs.astral.sh/uv/) (`brew install uv`). Go to the folder that is to hold `.tools/` first:
+
+```bash
+cd ~/"Library/Application Support/ListrDesktop"   # or the project folder, if you built Verso yourself
+```
+
+Then restart Verso, and the voice is in Settings → **Voice**.
 
 Whatever the engine writes, WAV and AIFF are kept as AAC (`.m4a`, about 30 MB an hour instead of
 350). Commands that write `mp3` or `m4a` keep their own file.
@@ -21,36 +28,38 @@ Still not neural, but a clear step up from Compact.
 
 ## 2. Piper (local, offline)
 
-Already installed under `.tools/`. Pick the engine in Settings → Voice → Engine → **Piper**, and
-the voice in Settings → Piper voices. Any `*.onnx` + `*.onnx.json` pair dropped into the voices
-folder shows up in that menu automatically — no path editing.
-
-Extra Russian voices from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices):
+Install it with its four Russian voices from
+[rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices):
 
 ```bash
-cd .tools/piper-voices
-for v in denis dmitri ruslan; do
-  mkdir -p "ru_RU-$v-medium"
+uv venv --python 3.12 .tools/piper-venv
+uv pip install -p .tools/piper-venv piper-tts
+for v in irina denis dmitri ruslan; do
+  folder=".tools/piper-voices/ru_RU-$v-medium"
+  mkdir -p "$folder"
   base="https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/$v/medium/ru_RU-$v-medium.onnx"
-  curl -L "$base"      -o "ru_RU-$v-medium/ru_RU-$v-medium.onnx"
-  curl -L "$base.json" -o "ru_RU-$v-medium/ru_RU-$v-medium.onnx.json"
+  curl -fL "$base"      -o "$folder/ru_RU-$v-medium.onnx"
+  curl -fL "$base.json" -o "$folder/ru_RU-$v-medium.onnx.json"
 done
 ```
 
+Pick one under **Piper** in Settings → **Voice**. Any `*.onnx` + `*.onnx.json` pair dropped into the
+voices folder shows up in that menu automatically.
+
 Piper now lives at [OHF-Voice/piper1-gpl](https://github.com/OHF-Voice/piper1-gpl) (GPL-3; the old
-`rhasspy/piper` repo is archived). Update the bundled copy with
-`.tools/piper-venv/bin/pip install -U piper-tts` — existing `.onnx` voices keep working.
+`rhasspy/piper` repo is archived). Update it with
+`uv pip install -U -p .tools/piper-venv piper-tts` — existing `.onnx` voices keep working.
 
 Quality: clearly better than Milena Compact, roughly "good podcast" level. Fully offline, ~1× realtime on Apple silicon.
 
 ## 3. Command engine (anything with a CLI)
 
-Settings → Command engine runs a shell command per chapter:
+Settings → Voice → **Custom command…** runs a shell command per chapter:
 
 - `{text_file}` — path to a UTF-8 file holding the chapter text
 - `{output}` — path the command must write audio to
 
-Set **Output format** to the container the command writes (`wav`, `mp3`, `m4a`…). The chapter text is passed as a file, never on the command line.
+Set **Audio format** to the container the command writes (`wav`, `mp3`, `m4a`…). The chapter text is passed as a file, never on the command line.
 
 ### edge-tts — natural Russian, needs network, unreliable
 
@@ -64,7 +73,7 @@ pipx install edge-tts   # or: uv tool install edge-tts
 edge-tts --voice ru-RU-SvetlanaNeural --file {text_file} --write-media {output}
 ```
 
-Output format: `mp3`. Voices: `ru-RU-SvetlanaNeural` (female), `ru-RU-DmitryNeural` (male).
+Audio format: `mp3`. Voices: `ru-RU-SvetlanaNeural` (female), `ru-RU-DmitryNeural` (male).
 This is a cloud call — the only engine here that leaves the machine.
 
 Needs edge-tts **7.3.1 or newer**: older versions are rejected by Microsoft with `403`
@@ -88,7 +97,7 @@ Once that folder exists, the Silero voices appear in Settings → **Voice**. The
 .tools/silero-venv/bin/python script/silero_tts.py {text_file} {output} xenia
 ```
 
-Output format: `wav`. Other speakers: `baya`, `kseniya`, `aidar`. The first run downloads the model (148 MB);
+Audio format: `wav`. Other speakers: `baya`, `kseniya`, `eugene`, `aidar`. The first run downloads the model (148 MB);
 after that it needs no network.
 
 ### Qwen3-TTS — most natural offline voice, Apple silicon only
@@ -108,7 +117,7 @@ Once that folder exists, the Qwen3-TTS voices appear in Settings → **Voice**. 
 .tools/mlx-venv/bin/python script/qwen_tts.py {text_file} {output} serena
 ```
 
-Output format: `wav`. The first run downloads the model (about 1 GB).
+Audio format: `wav`. The first run downloads the model (about 1 GB).
 
 ### Other models that speak Russian (checked November 2026, not tested in this app)
 
@@ -118,7 +127,7 @@ Output format: `wav`. The first run downloads the model (about 1 GB).
 | F5-TTS Russian fine-tunes (ESpeech) | local, wants a GPU | varies | highest-rated open Russian quality in roundups |
 | XTTS-v2 (`coqui-tts` fork) | local, slow on CPU | non-commercial | original Coqui is shut down |
 
-Kokoro does **not** support Russian. Anything above works through the Command engine as long as
+Kokoro does **not** support Russian. Anything above works as a custom command as long as
 you wrap it in a command that reads a text file and writes an audio file.
 
 ## Word highlight accuracy
@@ -134,10 +143,10 @@ The highlight follows timings saved next to each chapter's audio:
 
 A custom command can opt in by writing `{output}.segments.json`: a JSON array of
 `{"location", "length", "start", "end"}` — UTF-16 offsets into the text file, seconds in the audio.
-Chapters converted before this existed keep their estimated timings until you **Regenerate Audio**.
+Chapters converted before this existed keep their estimated timings until you regenerate the audio.
 
 ## Comparing voices
 
-Settings → **Preview voice** synthesizes one sentence with the current engine and plays it. Use it
-to A/B voices before committing to a long book. Converting a book with a different engine means
-**Regenerate** on the player bar. Each chapter keeps its old audio until the new one is ready.
+Settings → **Play a sample sentence** reads one sentence with the chosen voice. Use it to compare
+voices before committing to a long book. To redo a book in another voice, open it and press
+**Regenerate audio** under “This book” on the right (View → Show Sidebar). Each chapter keeps its old audio until the new one is ready.

@@ -14,3 +14,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift build
       - run: swift test
+      - name: Check how Silero reads numbers
+        run: python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q num2words && /tmp/venv/bin/python script/silero_tts.py --check

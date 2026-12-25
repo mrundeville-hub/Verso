@@ -36,8 +36,16 @@ final class PlaybackStore {
         case endOfChapter
     }
 
-    /// Called when a chapter plays to the end; wired by the app to auto-advance.
-    @ObservationIgnored var onChapterFinished: ((Book.ID, Chapter.ID) -> Void)?
+    /// What there was to go on to when a chapter ended.
+    enum AfterChapter {
+        case nextStarted
+        /// The next chapter has no audio yet; the text says so to the listener.
+        case nextNotReady(String)
+        case bookEnded
+    }
+
+    /// Called when a chapter plays to the end; starts the next one if it can.
+    @ObservationIgnored var onChapterFinished: ((Book.ID, Chapter.ID) -> AfterChapter)?
     /// Called while audio is playing with the real seconds that just passed; feeds the stats.
     @ObservationIgnored var onListened: ((TimeInterval) -> Void)?
     /// Called as the position moves, ten times a second; `true` when it should be kept at once
@@ -51,7 +59,8 @@ final class PlaybackStore {
     @ObservationIgnored private var progressTask: Task<Void, Never>?
     @ObservationIgnored private var currentTiming: ChapterTiming?
     @ObservationIgnored private let playerDelegate = PlayerFinishDelegate()
-    /// The sleep timer stopped at the end of the chapter: [play] goes on to the next one.
+    /// Stopped at the end of the chapter, by the sleep timer or because the next one is not voiced
+    /// yet: [play] goes on to the next one.
     @ObservationIgnored private var isWaitingAtChapterEnd = false
 
     init() {
@@ -139,10 +148,9 @@ final class PlaybackStore {
 
     func togglePlayPause() {
         guard let player else { return }
-        if isWaitingAtChapterEnd, let bookID = currentBookID, let chapterID = currentChapterID {
-            isWaitingAtChapterEnd = false
-            onChapterFinished?(bookID, chapterID)
-            if currentChapterID != chapterID { return } // the next chapter is playing
+        if isWaitingAtChapterEnd {
+            goOnToNextChapter()
+            if isPlaying || isWaitingAtChapterEnd { return } // else the book is over: play the chapter again
         }
         if player.isPlaying {
             player.pause()
@@ -188,9 +196,8 @@ final class PlaybackStore {
 
     func seek(to progress: Double) {
         guard let player else { return }
-        let clampedProgress = min(max(progress, 0), 1)
         isWaitingAtChapterEnd = false
-        player.currentTime = duration * clampedProgress
+        player.currentTime = position(duration * progress)
         elapsed = player.currentTime
         publishNowPlaying()
     }
@@ -203,10 +210,16 @@ final class PlaybackStore {
     func skip(seconds: TimeInterval) {
         guard let player else { return }
         // At the end of a chapter the player has already rewound itself; the listener has not.
-        player.currentTime = min(max((isWaitingAtChapterEnd ? duration : player.currentTime) + seconds, 0), duration)
+        player.currentTime = position((isWaitingAtChapterEnd ? duration : player.currentTime) + seconds)
         isWaitingAtChapterEnd = false
         elapsed = player.currentTime
         publishNowPlaying()
+    }
+
+    /// Within the chapter and just short of its end: set to the very end, the player starts over
+    /// from the top instead of finishing.
+    private func position(_ time: TimeInterval) -> TimeInterval {
+        min(max(time, 0), max(duration - 0.1, 0))
     }
 
     func sleep(afterMinutes minutes: Int) {
@@ -305,19 +318,66 @@ final class PlaybackStore {
         elapsed = duration
         isPlaying = false
         stopProgressUpdates()
+        isWaitingAtChapterEnd = true
         publishNowPlaying()
         if sleepTimer == .endOfChapter {
             sleepTimer = .off // stay here; pressing play later moves on to the next chapter
-            isWaitingAtChapterEnd = true
             reportPosition(force: true)
-            return
+        } else {
+            goOnToNextChapter()
         }
-        guard let bookID = currentBookID, let chapterID = currentChapterID else { return }
-        onChapterFinished?(bookID, chapterID)
-        if currentChapterID == chapterID, !isPlaying { // the last chapter: back to its top
+    }
+
+    private func goOnToNextChapter() {
+        guard let currentBookID, let currentChapterID else { return }
+        switch onChapterFinished?(currentBookID, currentChapterID) ?? .bookEnded {
+        case .nextStarted:
+            break
+        case .nextNotReady(let reason):
+            playbackError = reason
+            reportPosition(force: true)
+        case .bookEnded: // back to the top of the last chapter
+            isWaitingAtChapterEnd = false
             player?.currentTime = 0
             elapsed = 0
             publishNowPlaying()
+            reportPosition(force: true)
+        }
+    }
+
+    // MARK: Library
+
+    /// Saves positions to the library and takes the next and previous chapters from it.
+    func connect(to library: LibraryStore, speed: @escaping () -> Double) {
+        onPosition = { bookID, chapterID, position, force in
+            library.updatePlaybackPosition(bookID: bookID, chapterID: chapterID, position: position, force: force)
+        }
+        onChapterFinished = { [weak self] bookID, chapterID in
+            guard
+                let self,
+                let chapters = library.books.first(where: { $0.id == bookID })?.chapters,
+                let index = chapters.firstIndex(where: { $0.id == chapterID }),
+                index + 1 < chapters.count
+            else { return .bookEnded }
+
+            var next = chapters[index + 1]
+            guard next.isReady else {
+                return .nextNotReady(next.status == .failed
+                    ? "“\(next.title)” could not be voiced. Convert the book again, or press [next chapter] to skip it."
+                    : "“\(next.title)” is not voiced yet. Press [play] once it is.")
+            }
+            next.resumePosition = nil // read on from its top, also if it was sampled before
+            play(bookID: bookID, chapter: next, speed: speed())
+            return .nextStarted
+        }
+        onSkipChapter = { [weak self] direction in
+            guard
+                let self,
+                let chapterID = currentChapterID,
+                let book = library.books.first(where: { $0.id == self.currentBookID }),
+                let chapter = direction > 0 ? book.chapter(after: chapterID) : book.chapter(before: chapterID)
+            else { return }
+            play(bookID: book.id, chapter: chapter, speed: speed())
         }
     }
 

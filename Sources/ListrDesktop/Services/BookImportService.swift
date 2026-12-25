@@ -6,6 +6,7 @@ enum BookImportError: LocalizedError {
     case unreadableFile
     case emptyBook
     case invalidEPUB(String)
+    case copyProtected
     case zipWithoutBook
     case alreadyInLibrary(String)
 
@@ -15,6 +16,7 @@ enum BookImportError: LocalizedError {
         case .unreadableFile: "The selected file could not be read."
         case .emptyBook: "No readable chapters were found in this book."
         case .invalidEPUB(let reason): "Invalid EPUB: \(reason)"
+        case .copyProtected: "This book is copy-protected (DRM), so its text cannot be read."
         case .zipWithoutBook: "This archive has no FB2 book inside."
         case .alreadyInLibrary(let title): "“\(title)” is already in the library."
         }
@@ -29,6 +31,8 @@ struct ImportedBook: Sendable {
     var sourceURL: URL
     /// The cover image file as it sits in the book (JPEG or PNG), if the book has one.
     var coverData: Data? = nil
+    /// What the reader should know about a book that came in incomplete.
+    var warning: String? = nil
 }
 
 struct BookImportService: Sendable {
@@ -84,21 +88,8 @@ private struct FB2BookParser {
             _ = try archive.extract(entry) { data.append($0) }
             fallbackTitle = URL(fileURLWithPath: entry.path).deletingPathExtension().lastPathComponent
         }
-        var delegate = FB2XMLDelegate(fallbackTitle: fallbackTitle)
-        var parser = XMLParser(data: data)
-        parser.delegate = delegate
-
-        if !parser.parse() {
-            // Many FB2 files in the wild use HTML entities (&nbsp;) or a bare "&", which strict XML
-            // refuses: put those right and read the file once more.
-            guard let repaired = TextCleaner.repairingXMLEntities(data) else {
-                throw parser.parserError ?? BookImportError.unreadableFile
-            }
-            delegate = FB2XMLDelegate(fallbackTitle: fallbackTitle)
-            parser = XMLParser(data: repaired)
-            parser.delegate = delegate
-            guard parser.parse() else { throw parser.parserError ?? BookImportError.unreadableFile }
-        }
+        let (delegate, error) = parseXML(data) { FB2XMLDelegate(fallbackTitle: fallbackTitle) }
+        if let error { throw error }
 
         let chapters = delegate.chapters.isEmpty
             ? ChapterSplitter.split(TextCleaner.paragraphs(delegate.fullText))
@@ -116,13 +107,26 @@ private struct FB2BookParser {
     }
 }
 
+/// Many books in the wild use HTML entities (&nbsp;) or a bare "&", which strict XML refuses: those
+/// are put right and the file is read once more. `error` is what still stopped it.
+private func parseXML<Delegate: XMLParserDelegate>(_ data: Data, _ makeDelegate: () -> Delegate) -> (delegate: Delegate, error: Error?) {
+    func parse(_ data: Data) -> (Delegate, Error?) {
+        let delegate = makeDelegate()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        return (delegate, parser.parse() ? nil : parser.parserError ?? BookImportError.unreadableFile)
+    }
+    let first = parse(data)
+    guard first.1 != nil, let repaired = TextCleaner.repairingXMLEntities(data) else { return first }
+    return parse(repaired)
+}
+
 private final class FB2XMLDelegate: NSObject, XMLParserDelegate {
     private let fallbackTitle: String
     private var path: [String] = []
     private var titleBuffer = ""
-    private var firstName = ""
-    private var middleName = ""
-    private var lastName = ""
+    /// First, middle and last name of each author.
+    private var authors: [[String]] = []
     private var sectionDepth = 0
     private var isInNotesBody = false
     private static let textElements: Set<String> = ["p", "subtitle", "text-author", "v"]
@@ -141,11 +145,8 @@ private final class FB2XMLDelegate: NSObject, XMLParserDelegate {
     private(set) var chapters: [Chapter] = []
 
     var author: String {
-        let name = [firstName, middleName, lastName]
-            .map(TextCleaner.clean)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        return name.isEmpty ? "Unknown author" : name
+        let names = authors.map { $0.map(TextCleaner.clean).filter { !$0.isEmpty }.joined(separator: " ") }
+        return names.contains { !$0.isEmpty } ? TextCleaner.list(names) : "Unknown author"
     }
 
     init(fallbackTitle: String) {
@@ -155,6 +156,7 @@ private final class FB2XMLDelegate: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
         path.append(elementName)
+        if pathSuffix(["description", "title-info", "author"]) { authors.append(["", "", ""]) }
         if elementName == "body", attributeDict["name"] == "notes" {
             isInNotesBody = true // footnotes are not chapters
         }
@@ -178,11 +180,11 @@ private final class FB2XMLDelegate: NSObject, XMLParserDelegate {
         } else if pathSuffix(["description", "title-info", "book-title"]) {
             titleBuffer += string
         } else if pathSuffix(["description", "title-info", "author", "first-name"]) {
-            firstName += string
+            authors[authors.count - 1][0] += string
         } else if pathSuffix(["description", "title-info", "author", "middle-name"]) {
-            middleName += string
+            authors[authors.count - 1][1] += string
         } else if pathSuffix(["description", "title-info", "author", "last-name"]) {
-            lastName += string
+            authors[authors.count - 1][2] += string
         } else if sectionDepth > 0, path.contains("title") {
             chapterTitle += string
         } else if shouldCollectBodyText {
@@ -267,28 +269,35 @@ private struct EPUBBookParser {
         // hundreds of small files still comes out as its real chapters.
         let contents = tableOfContents(of: package, basePath: basePath, in: archive)
 
+        let encrypted = encryptedPaths(in: archive)
         var pages: [(path: String, html: String)] = []
+        var missing: [String] = []
         for itemID in package.spineIDs {
             guard let href = package.manifest[itemID] else { continue }
             let path = normalizedEPUBPath(basePath: basePath, href: href)
-            guard let data = try? data(named: path, in: archive), let html = TextCleaner.decodeHTML(data) else { continue }
+            guard !encrypted.contains(path) else { throw BookImportError.copyProtected }
+            guard let data = try? data(named: path, in: archive), let html = TextCleaner.decodeHTML(data) else {
+                missing.append(path)
+                continue
+            }
             pages.append((path, html))
         }
         let listedPages = pages.filter { contents[$0.path] != nil }.count
 
-        var files: [(title: String?, html: String, text: String)] = []
+        var files: [(path: String, title: String?, html: String, text: String)] = []
         for page in pages {
             for piece in pieces(of: page.html, entries: contents[page.path] ?? [], isWholeBook: listedPages == 1) {
                 let text = TextCleaner.htmlToText(piece.html)
                 guard TextCleaner.isSpeakable(text) else { continue }
-                files.append((piece.title, piece.html, text))
+                files.append((page.path, piece.title, piece.html, text))
             }
         }
         let usesContents = files.filter { $0.title != nil }.count >= 2
 
         // Some books keep every footnote as its own tiny numbered file at the end, each listed
         // in the contents ("1", "2", … "1467"). Those are notes, not chapters to read aloud.
-        // The tail is cut where it becomes at least nine tenths such files.
+        // The tail is cut where it becomes at least nine tenths such files, if the pages before it
+        // refer to it: numbered psalms or poems are not referred to, except from a contents page.
         if usesContents {
             let isNote = files.map { file in
                 guard let title = file.title else { return false }
@@ -303,7 +312,14 @@ private struct EPUBBookParser {
                     tailStart = index
                 }
             }
-            files.removeSubrange(tailStart...)
+            let notes = Set(files[tailStart...].map { ($0.path as NSString).lastPathComponent })
+            let referringPages = files[..<tailStart].filter { file in
+                TextCleaner.links(in: file.html).contains { link in
+                    let target = String(link.href.prefix { $0 != "#" })
+                    return notes.contains(((target.removingPercentEncoding ?? target) as NSString).lastPathComponent)
+                }
+            }
+            if Set(referringPages.map(\.path)).count >= 2 { files.removeSubrange(tailStart...) }
         }
 
         var chapters: [Chapter] = []
@@ -341,15 +357,18 @@ private struct EPUBBookParser {
 
         guard !chapters.isEmpty else { throw BookImportError.emptyBook }
 
+        let title = package.title.isEmpty ? url.deletingPathExtension().lastPathComponent : package.title
         return ImportedBook(
-            title: package.title.isEmpty ? url.deletingPathExtension().lastPathComponent : package.title,
+            title: title,
             author: package.author.isEmpty ? "Unknown author" : package.author,
             format: .epub,
             chapters: chapters,
             sourceURL: url,
             coverData: package.coverHref.flatMap {
                 try? data(named: normalizedEPUBPath(basePath: basePath, href: $0), in: archive)
-            }
+            },
+            warning: missing.isEmpty ? nil
+                : "“\(title)” was added, but the file is damaged: \(missing.count) of its \(missing.count + pages.count) parts could not be read, so some text is missing."
         )
     }
 
@@ -413,7 +432,8 @@ private struct EPUBBookParser {
     }
 
     private func data(named path: String, in archive: Archive) throws -> Data {
-        guard let entry = archive[path] else {
+        // Some books were packed on systems where "Text/Ch1.xhtml" and "text/ch1.xhtml" are one file.
+        guard let entry = archive[path] ?? archive.first(where: { $0.path.lowercased() == path.lowercased() }) else {
             throw BookImportError.invalidEPUB("missing \(path)")
         }
         var data = Data()
@@ -421,6 +441,13 @@ private struct EPUBBookParser {
             data.append(chunk)
         }
         return data
+    }
+
+    /// Files encrypted by a store's copy protection. Scrambled fonts are listed there too, in books
+    /// that are otherwise open, so what counts is whether the text is on the list.
+    private func encryptedPaths(in archive: Archive) -> Set<String> {
+        guard let data = try? data(named: "META-INF/encryption.xml", in: archive) else { return [] }
+        return Set(parseXML(data) { EPUBEncryptionParser() }.delegate.uris.map { normalizedEPUBPath(basePath: "", href: $0) })
     }
 
     private func normalizedEPUBPath(basePath: String, href: String) -> String {
@@ -461,6 +488,19 @@ private struct EPUBPackage {
     var navHref: String?
 }
 
+private final class EPUBEncryptionParser: NSObject, XMLParserDelegate {
+    private(set) var uris: [String] = []
+
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        if localName(elementName) == "CipherReference", let uri = attributeDict["URI"] { uris.append(uri) }
+    }
+}
+
+/// "opf:item" → "item": a file may give every element its namespace's prefix.
+private func localName(_ elementName: String) -> String {
+    elementName.split(separator: ":").last.map(String.init) ?? elementName
+}
+
 /// EPUB 2 table of contents: <navPoint><navLabel><text>Title</text></navLabel><content src="ch1.xhtml"/>.
 private final class EPUBNCXParser: NSObject, XMLParserDelegate {
     private var path: [String] = []
@@ -468,14 +508,11 @@ private final class EPUBNCXParser: NSObject, XMLParserDelegate {
     private var entries: [(href: String, title: String)] = []
 
     static func parse(data: Data) -> [(href: String, title: String)] {
-        let delegate = EPUBNCXParser()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        parser.parse()
-        return delegate.entries
+        parseXML(data) { EPUBNCXParser() }.delegate.entries
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        let elementName = localName(elementName)
         path.append(elementName)
         if elementName == "navLabel" {
             label = ""
@@ -499,17 +536,15 @@ private final class EPUBContainerParser: NSObject, XMLParserDelegate {
     private var rootfilePath: String?
 
     static func parse(data: Data) throws -> String {
-        let delegate = EPUBContainerParser()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        guard parser.parse(), let rootfilePath = delegate.rootfilePath else {
-            throw parser.parserError ?? BookImportError.invalidEPUB("container has no rootfile")
+        let (delegate, error) = parseXML(data) { EPUBContainerParser() }
+        guard error == nil, let rootfilePath = delegate.rootfilePath else {
+            throw error ?? BookImportError.invalidEPUB("container has no rootfile")
         }
         return rootfilePath
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-        if elementName == "rootfile", rootfilePath == nil {
+        if localName(elementName) == "rootfile", rootfilePath == nil {
             rootfilePath = attributeDict["full-path"]
         }
     }
@@ -518,7 +553,7 @@ private final class EPUBContainerParser: NSObject, XMLParserDelegate {
 private final class EPUBPackageParser: NSObject, XMLParserDelegate {
     private var path: [String] = []
     private var titleBuffer = ""
-    private var authorBuffer = ""
+    private var authors: [String] = []
     private var manifest: [String: String] = [:]
     private var spineIDs: [String] = []
     private var items: [(id: String, href: String, type: String, properties: String)] = []
@@ -533,15 +568,11 @@ private final class EPUBPackageParser: NSObject, XMLParserDelegate {
     }
 
     static func parse(data: Data) throws -> EPUBPackage {
-        let delegate = EPUBPackageParser()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        guard parser.parse() else {
-            throw parser.parserError ?? BookImportError.invalidEPUB("could not parse OPF package")
-        }
+        let (delegate, error) = parseXML(data) { EPUBPackageParser() }
+        if let error { throw error }
         return EPUBPackage(
             title: TextCleaner.clean(delegate.titleBuffer),
-            author: TextCleaner.clean(delegate.authorBuffer),
+            author: TextCleaner.list(delegate.authors),
             manifest: delegate.manifest,
             spineIDs: delegate.spineIDs,
             coverHref: delegate.coverHref,
@@ -552,8 +583,11 @@ private final class EPUBPackageParser: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
+        let elementName = localName(elementName)
         path.append(elementName)
-        if elementName == "item", let id = attributeDict["id"], let href = attributeDict["href"] {
+        if elementName == "creator" {
+            authors.append("")
+        } else if elementName == "item", let id = attributeDict["id"], let href = attributeDict["href"] {
             manifest[id] = href
             items.append((id, href, attributeDict["media-type"] ?? "", attributeDict["properties"] ?? ""))
         } else if elementName == "meta", attributeDict["name"] == "cover" {
@@ -566,20 +600,15 @@ private final class EPUBPackageParser: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
-        if elementNameMatches(path.last, "title") {
+        if path.last == "title" {
             titleBuffer += string
-        } else if elementNameMatches(path.last, "creator") {
-            authorBuffer += string
+        } else if path.last == "creator" {
+            authors[authors.count - 1] += string
         }
     }
 
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
         _ = path.popLast()
-    }
-
-    private func elementNameMatches(_ value: String?, _ localName: String) -> Bool {
-        guard let value else { return false }
-        return value == localName || value.hasSuffix(":\(localName)")
     }
 }
 
@@ -659,8 +688,24 @@ private enum TextCleaner {
         let hasUTF16BOM = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
         return String(data: data, encoding: .utf8)
             ?? (hasUTF16BOM ? String(data: data, encoding: .utf16) : nil)
+            ?? damagedUTF8(data)
             ?? String(data: data, encoding: .windowsCP1251)
             ?? String(data: data, encoding: .isoLatin1)
+    }
+
+    /// UTF-8 with a few bad bytes, without them; nil when the text is in another encoding, where
+    /// hardly any letter makes valid UTF-8.
+    private static func damagedUTF8(_ data: Data) -> String? {
+        let text = String(decoding: data, as: UTF8.self)
+        let bad = text.unicodeScalars.count { $0 == "\u{FFFD}" }
+        let good = text.unicodeScalars.count { $0.value > 127 } - bad
+        return good > bad * 20 ? text.replacingOccurrences(of: "\u{FFFD}", with: "") : nil
+    }
+
+    /// "A, B" from the names in a book's file, each once.
+    static func list(_ names: [String]) -> String {
+        var seen: Set<String> = []
+        return names.map(clean).filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: ", ")
     }
 
     static func clean(_ value: String) -> String {

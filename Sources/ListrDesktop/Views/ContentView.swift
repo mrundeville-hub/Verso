@@ -83,7 +83,7 @@ struct ContentView: View {
         } message: {
             Text("Its audio is deleted. The original book file stays where it is.")
         }
-        .alert("Import failed", isPresented: Binding(
+        .alert("Import", isPresented: Binding(
             get: { libraryStore.importError != nil },
             set: { if !$0 { libraryStore.importError = nil } }
         )) {
@@ -99,7 +99,7 @@ struct ContentView: View {
         } message: {
             Text(libraryStore.conversionError ?? "Unknown conversion error")
         }
-        .alert("Playback failed", isPresented: Binding(
+        .alert("Playback", isPresented: Binding(
             get: { playbackStore.playbackError != nil },
             set: { if !$0 { playbackStore.playbackError = nil } }
         )) {
@@ -140,8 +140,9 @@ struct ContentView: View {
     private func importBooks(from urls: [URL]) {
         Task {
             var failures: [String] = []
+            var added = false
             for url in urls {
-                await libraryStore.importBook(from: url)
+                added = await libraryStore.importBook(from: url)
                 if let error = libraryStore.importError {
                     failures.append("\(url.lastPathComponent): \(error)")
                 }
@@ -151,7 +152,7 @@ struct ContentView: View {
                     libraryStore.selectedBookID = openBookID
                 }
             }
-            if urls.count == 1, failures.isEmpty {
+            if urls.count == 1, added {
                 openBookID = libraryStore.selectedBookID
                 showsVoicing = false
             }
