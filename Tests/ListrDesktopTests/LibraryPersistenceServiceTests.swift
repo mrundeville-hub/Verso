@@ -210,7 +210,8 @@ struct LibraryPersistenceServiceTests {
     func splitsOldLibrary() throws {
         let directory = try TemporaryDirectory()
         let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
-        let books = [book("One"), book("Two")]
+        var books = [book("One"), book("Two")]
+        books[1].addedAt = Date(timeIntervalSince1970: 0)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         let old = Data(#"{"schemaVersion": 1, "selectedBookID": "\#(books[1].id)", "books": \#(String(decoding: try encoder.encode(books), as: UTF8.self))}"#.utf8)
@@ -242,13 +243,15 @@ struct LibraryPersistenceServiceTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o500])
         let (library, notice) = try service.loadOrRecover()
         #expect(library.books.map(\.title) == ["One", "Two"])
-        #expect(notice?.contains("damaged") == true && notice?.contains("restored") == true && notice?.contains("could not be saved") == true)
+        #expect(notice?.contains("damaged") == true && notice?.contains("Restored") == true && notice?.contains("could not be saved") == true)
 
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         try encoder.encode(books[1]).write(to: file(of: books[1], in: directory)) // as far as it got
-        let (whole, nothing) = try service.loadOrRecover()
+        let (whole, restored) = try service.loadOrRecover()
         #expect(whole.books.map(\.title) == ["One", "Two"])
-        #expect(nothing == nil)
+        #expect(restored?.contains("“One”") == true)
+        #expect(try service.loadOrRecover().notice == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.url.path).filter { $0.hasSuffix(".new") }.isEmpty)
     }
 
     @Test("a save writes only the book that changed, and a removed book does not come back")
