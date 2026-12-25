@@ -15,6 +15,8 @@ struct Chapter: Identifiable, Hashable, Sendable, Codable {
     var status: Status
     var audioPath: String?
     var timingPath: String?
+    /// Seconds of audio, measured once: opening every file at each launch takes too long.
+    var audioDuration: TimeInterval? = nil
     var lastError: String? = nil
     var resumePosition: TimeInterval? = nil
 

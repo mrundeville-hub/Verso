@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import textwrap
 import wave
 
 try:
@@ -24,11 +25,23 @@ except ImportError:  # older setups: numbers stay digits, which Silero skips
 # reads "с пять книгами"); agreeing them with the next word would need a morphology library.
 NOUN_CASE = {  # noun form -> (case, plural)
     "год": ("n", False), "года": ("g", False), "году": ("p", False), "годом": ("i", False), "годе": ("p", False),
-    "годы": ("n", True), "годов": ("g", True), "годах": ("p", True), "годам": ("d", True), "г.": ("p", False),
+    "годы": ("n", True), "годов": ("g", True), "годах": ("p", True), "годам": ("d", True),
     "век": ("n", False), "века": ("g", False), "веке": ("p", False), "веку": ("d", False), "веком": ("i", False),
-    "веков": ("g", True), "веках": ("p", True), "векам": ("d", True), "в.": ("p", False), "вв.": ("p", True),
+    "веков": ("g", True), "веках": ("p", True), "векам": ("d", True),
 }
-SUFFIX_CASE = {"й": "n", "ый": "n", "ой": "n", "ий": "n", "го": "g", "му": "d", "м": "p", "х": "p"}
+SHORT_NOUN = {  # abbreviation -> its forms; which one, the preposition before the number decides
+    "г.": {"n": "год", "g": "года", "p": "году", "d": "году"}, "гг.": {"n": "годы", "g": "годов", "p": "годах", "d": "годам"},
+    "в.": {"n": "век", "g": "века", "p": "веке", "d": "веку"}, "вв.": {"n": "века", "g": "веков", "p": "веках", "d": "векам"},
+}
+PREPOSITION_CASE = {"в": "p", "во": "p", "о": "p", "об": "p", "на": "p", "при": "p", "к": "d", "ко": "d", "по": "n", "за": "n"}
+MONTHS = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+# ending after a hyphen -> how the ordinal is declined; "й" and "е" also depend on the words around
+SUFFIX_FORM = {
+    "й": {}, "ый": {}, "ой": {}, "ий": {}, "го": {"case": "g"}, "му": {"case": "d"}, "м": {"case": "p"}, "ом": {"case": "p"},
+    "х": {"case": "p", "plural": True}, "ых": {"case": "p", "plural": True}, "ые": {"plural": True}, "ми": {"case": "i", "plural": True},
+    "я": {"gender": "f"}, "ая": {"gender": "f"}, "ю": {"case": "a", "gender": "f"}, "ую": {"case": "a", "gender": "f"},
+    "е": {"gender": "n"}, "ое": {"gender": "n"},
+}
 ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 
 
@@ -39,36 +52,87 @@ def roman(value):
     return total
 
 
-def ordinal(number, case, plural=False, before=""):
-    if case == "p" and plural is False and re.search(r"(?:^|\s)(?:к|по)\s*$", before):
-        case = "d"  # "к 1945 году"
-    return num2words(number, lang="ru", to="ordinal", case=case, plural=plural)
+def ordinal(number, case="n", plural=False, **form):
+    return num2words(number, lang="ru", to="ordinal", case=case, plural=plural, **form)
 
 
 def spell_numbers(text):
     if num2words is None:
         return text
-    nouns = "|".join(re.escape(noun) for noun in sorted(NOUN_CASE, key=len, reverse=True))
+    nouns = "|".join(re.escape(noun) for noun in sorted([*NOUN_CASE, *SHORT_NOUN], key=len, reverse=True))
     number = r"(\d{1,4}|[IVXLC]+)"
     suffix = r"(?:\s*-\s*(?:[а-я]{1,2}))?"
 
+    def preposition(m):
+        word = re.search(r"(?<![\w-])([а-я]+)\s*$", m.string[:m.start()], re.I)
+        return word.group(1).lower() if word else ""
+
     def dated(m):
-        case, plural = NOUN_CASE[m.group(3)]
-        noun = {"г.": "году", "в.": "веке", "вв.": "веках"}.get(m.group(3), m.group(3))
-        before = m.string[:m.start()]
+        noun = m.group(3)
+        if noun in SHORT_NOUN:
+            # "в 1812 г." -> "году", "в мае 1812 г.", "с 1812 г." -> "года"
+            decade = re.search(r"\d\s*-\s*([а-я]+)\s*гг\.$", m.group())  # "1920-е гг.", "1970-х гг."
+            case = "n" if decade and decade.group(1) == "е" else PREPOSITION_CASE.get(preposition(m), "g")
+            noun, plural = SHORT_NOUN[noun][case], decade is not None
+        else:
+            case, plural = NOUN_CASE[noun]
+            if case == "p" and not plural and preposition(m) in ("к", "по"):
+                case = "d"  # "к 1945 году"
         values = [roman(v) if v.isalpha() else int(v) for v in (m.group(1), m.group(2)) if v]
-        words = " — ".join(ordinal(v, case, plural and len(values) == 1, before) for v in values)
+        words = " — ".join(ordinal(v, case, plural and len(values) == 1) for v in values)
         return f"{words} {noun}"
 
+    def grams(m):
+        # Round and with a noun in the genitive after it, "100 г. масла"; a year is "в 400 г. армия".
+        value = int(m.group(1))
+        if value % 5 or preposition(m):
+            return m.group()
+        return f"{value} граммов"
+
+    def day_of_month(m):
+        case = {"к": "d", "на": "n", "по": "n", "за": "n"}.get(preposition(m), "g")
+        return f"{ordinal(int(m.group(1)), case, gender='n')} {m.group(2)}"
+
+    def percent(m):
+        value = m.group(1)
+        last = 2 if re.search(r"[.,]", value) else 5 if 10 < int(value) % 100 < 20 else int(value) % 10
+        return value + (" процент" if last == 1 else " процента" if 1 < last < 5 else " процентов")
+
+    def cardinal(m):
+        digits = re.sub(r"\D", "", m.group())
+        # Past the billions it is a code or a phone number: read digit by digit.
+        return num2words(int(digits), lang="ru") if len(digits) <= 12 else " ".join(num2words(int(d), lang="ru") for d in digits)
+
+    def full_date(m):
+        day, month, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if not (1 <= day <= 31 and 1 <= month <= 12):
+            return m.group()
+        return f"{ordinal(day, 'g')} {MONTHS[month - 1]} {ordinal(year, 'g')} года"
+
+    def suffixed(m):
+        value, ending = int(m.group(1)), m.group(2) or m.group(3)
+        form = SUFFIX_FORM[ending]
+        following = re.match(r"\s+([а-яё]{3,})", m.string[m.end():], re.I)
+        following = following.group(1).lower() if following else ""
+        if ending in ("й", "ой") and re.search(r"[аеиоуыюя]$", following):
+            form = {"case": "g", "gender": "f"}  # "в 5-й армии", but "5-й этаж"
+        elif ending == "е" and value % 10 == 0 and (value >= 100 or following.startswith("год")):
+            form = {"plural": True}  # "в 1970-е", "90-е годы", but "3-е место"
+        return ordinal(value, **form)
+
+    # "22.06.1941"
+    text = re.sub(r"(?<![\d.])(?:(\d{1,2})\.(\d{1,2})\.(\d{4}))(?!\.?\d)(?:\s*г(?:\.|ода)(?![а-я]))?", full_date, text)
+    text = re.sub(r"(?<![\d.,–—-])(\d{1,3})\s*г\.(?=\s+[а-яё]{3,}[аяиы](?![а-яё]))", grams, text)
     # "1945 году", "1941–1945 годах", "XIX век", "1990-х годов"
-    text = re.sub(rf"\b(?:{number}{suffix}\s*[-–—]\s*)?{number}{suffix}\s+({nouns})(?![а-я])",
+    text = re.sub(rf"(?<!\d[.,])\b(?:{number}{suffix}\s*[-–—]\s*)?{number}{suffix}\s*({nouns})(?![а-я])",
                   dated, text)
-    # "1990-х", "5-й", "21-го"
-    text = re.sub(r"\b(\d+)\s*-\s*(ый|ой|ий|й|го|му|м|х)(?![а-я])",
-                  lambda m: ordinal(int(m.group(1)), SUFFIX_CASE[m.group(2)], m.group(2) == "х", m.string[:m.start()]), text)
-    text = re.sub(r"\b(\d{1,3}(?:[   ]\d{3})+)\b", lambda m: re.sub(r"\D", "", m.group()), text)  # "10 000"
-    text = re.sub(r"\b(\d+)[.,](\d+)\b", lambda m: num2words(float(f"{m.group(1)}.{m.group(2)}"), lang="ru"), text)
-    return re.sub(r"\d+", lambda m: num2words(int(m.group()), lang="ru"), text)
+    text = re.sub(rf"(?<![\d.,])\b(\d{{1,2}})\s+({'|'.join(MONTHS)})(?![а-яё])", day_of_month, text)
+    text = re.sub(r"(\d+(?:[.,]\d+)?)\s*%", percent, text)
+    # "1990-х", "5-й", "21-го"; the one-letter endings only right after the hyphen: "в 1945 - я родился"
+    text = re.sub(r"\b(\d{1,9})(?:\s*-\s*(ый|ой|ий|й|го|му|м|х)|-(ая|ое|ые|ую|ых|ом|ми|я|е|ю))(?![а-яё])", suffixed, text)
+    text = re.sub(r"\b(\d{1,3}(?:[ \u00a0\u202f]\d{3})+)\b", cardinal, text)  # "10 000"
+    text = re.sub(r"(?<![\d.,])(\d{1,9})[.,](\d{1,6})(?![.,]?\d)", lambda m: num2words(float(f"{m.group(1)}.{m.group(2)}"), lang="ru"), text)
+    return re.sub(r"\d+", cardinal, text)
 
 
 if sys.argv[1:] == ["--check"]:
@@ -83,6 +147,22 @@ if sys.argv[1:] == ["--check"]:
         ("21-го числа", "двадцать первого числа"),
         ("ему 42, а ей 3,5", "ему сорок два, а ей три целых пять десятых"),
         ("10 000 книг", "десять тысяч книг"),
+        ("в 1970-х гг., 1920-е гг.", "в тысяча девятьсот семидесятых годах, тысяча девятьсот двадцатые годы"),
+        ("21% и 4,5 %, 11%", "двадцать один процент и четыре целых пять десятых процента, одиннадцать процентов"),
+        ("к 5 мая", "к пятому мая"),
+        ("264 422 237 156 012", "два шесть четыре четыре два два два три семь один пять шесть ноль один два"),
+        ("5 сентября 2011 г. и", "пятого сентября две тысячи одиннадцатого года и"),
+        ("с 1914 г. по 1918 г.", "с тысяча девятьсот четырнадцатого года по тысяча девятьсот восемнадцатый год"),
+        ("экономист XIX в., в XX в.", "экономист девятнадцатого века, в двадцатом веке"),
+        ("в 1941–1945 гг.", "в тысяча девятьсот сорок первом — тысяча девятьсот сорок пятом годах"),
+        ("100 г. масла", "сто граммов масла"),
+        ("в 400 г. армия", "в четырёхсотом году армия"),
+        ("22.06.1941", "двадцать второго июня тысяча девятьсот сорок первого года"),
+        ("1-я армия, 2-е издание", "первая армия, второе издание"),
+        ("в 1-й армии, 5-й этаж", "в первой армии, пятый этаж"),
+        ("в 1970-е, 90-е годы", "в тысяча девятьсот семидесятые, девяностые годы"),
+        ("в 1945 - я родился", "в одна тысяча девятьсот сорок пять - я родился"),
+        ("раздел 1.2.3", "раздел один.два.три"),
     ]:
         assert spell_numbers(source) == expected, (source, spell_numbers(source))
     print("ok")
@@ -133,11 +213,18 @@ with wave.open(out_path, "wb") as wav:
     for a, b in spans:
         offset += utf16(text[previous:a])
         previous = a
-        try:
-            audio = model.apply_tts(text=spell_numbers(text[a:b]), speaker=speaker, sample_rate=rate)
-        except Exception:  # nothing pronounceable in this piece ("* * *", bare numbers)
+        spoken = []
+        # Past about 1,000 characters Silero gives up: a run without punctuation goes in parts.
+        for part in textwrap.wrap(spell_numbers(text[a:b]), 800):
+            if not re.search(r"[а-яё]", part, re.I):
+                continue  # it knows only Russian letters: "* * *" and foreign words are passed over
+            try:
+                spoken.append(model.apply_tts(text=part, speaker=speaker, sample_rate=rate).numpy())
+            except Exception as error:  # a failed chapter can be tried again; one with a hole would pass for whole
+                sys.exit(f"Silero could not read “{part[:80]}”: {error}")
+        if not spoken:
             continue
-        samples = (audio.numpy() * 32767).clip(-32768, 32767).astype(np.int16)
+        samples = (np.concatenate(spoken) * 32767).clip(-32768, 32767).astype(np.int16)
         wav.writeframes(samples.tobytes())
         segments.append({
             "location": offset, "length": utf16(text[a:b]),

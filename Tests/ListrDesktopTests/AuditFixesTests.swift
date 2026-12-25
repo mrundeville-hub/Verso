@@ -156,7 +156,7 @@ struct VoicingFixesTests {
 @Suite("Playback at the ends of chapters", .serialized)
 @MainActor
 struct PlaybackFixesTests {
-    /// The player wired to two short chapters the way the app wires it.
+    /// The player and two short chapters.
     private func player() throws -> (PlaybackStore, LibraryStore, [Chapter]) {
         let root = try folder()
         let chapters = try (1...2).map { index in
@@ -166,12 +166,7 @@ struct PlaybackFixesTests {
         }
         let library = LibraryStore(books: [book(chapters)], persistence: nil, audioRootURL: root)
         let playback = PlaybackStore()
-        playback.onPosition = { library.updatePlaybackPosition(bookID: $0, chapterID: $1, position: $2, force: $3) }
-        playback.onChapterFinished = { bookID, chapterID in
-            library.updatePlaybackPosition(bookID: bookID, chapterID: chapterID, position: 0)
-            guard let next = library.books[0].chapter(after: chapterID) else { return }
-            playback.play(bookID: bookID, chapter: next, speed: 1)
-        }
+        playback.connect(to: library, speed: { 1 })
         return (playback, library, chapters)
     }
 
@@ -198,6 +193,48 @@ struct PlaybackFixesTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(playback.elapsed == 0)
         #expect(library.books[0].chapters[1].resumePosition == 0)
+    }
+
+    @Test("skipping past the end finishes the chapter, and the next one is read from its top")
+    func skipsPastEnd() async throws {
+        guard ProcessInfo.processInfo.environment["CI"] == nil else { return } // needs an audio device
+        let (playback, library, chapters) = try player()
+        library.books[0].chapters[1].resumePosition = 0.5
+        playback.play(bookID: library.books[0].id, chapter: chapters[0], speed: 1)
+        playback.skip(seconds: 15)
+        #expect(playback.progress > 0.8)
+        try await wait { playback.currentChapterID == chapters[1].id }
+
+        #expect(playback.currentChapterID == chapters[1].id)
+        #expect(playback.elapsed < 0.3)
+        playback.stop()
+    }
+
+    @Test("a next chapter with no audio yet is waited for, not skipped", arguments: [Chapter.Status.pending, .failed])
+    func waitsForNextChapter(status: Chapter.Status) async throws {
+        guard ProcessInfo.processInfo.environment["CI"] == nil else { return } // needs an audio device
+        let (playback, library, chapters) = try player()
+        var third = chapters[1]
+        third = Chapter(id: UUID(), index: 3, title: "3", text: "Text", status: .ready, audioPath: third.audioPath, timingPath: nil)
+        library.books[0].chapters.append(third)
+        library.books[0].chapters[1].status = status
+        playback.play(bookID: library.books[0].id, chapter: chapters[0], speed: 1)
+        try await wait { playback.playbackError != nil }
+        #expect(playback.currentChapterID == chapters[0].id)
+        #expect(!playback.isPlaying)
+        #expect(playback.progress == 1)
+
+        playback.playbackError = nil
+        playback.togglePlayPause() // still not there: says so again, and does not start chapter 1 over
+        #expect(playback.playbackError != nil)
+        #expect(!playback.isPlaying)
+
+        library.books[0].chapters[1].status = .ready
+        playback.togglePlayPause()
+        #expect(playback.currentChapterID == chapters[1].id)
+        #expect(playback.isPlaying)
+        #expect(library.books[0].chapters[0].resumePosition == 0)
+        playback.stop()
     }
 
     @Test("leaving a chapter keeps the exact spot in it")

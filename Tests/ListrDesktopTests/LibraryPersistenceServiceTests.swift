@@ -103,8 +103,35 @@ struct LibraryPersistenceServiceTests {
         #expect(repaired.chapters[0].status == .pending)
         #expect(repaired.chapters[0].audioPath == nil)
         #expect(repaired.chapters[0].timingPath == nil)
-        #expect(repaired.chapters[0].resumePosition == nil)
+        #expect(repaired.chapters[0].resumePosition == 42) // the listener's place outlives the audio
         #expect(repaired.chapters[0].lastError == "Generated audio file is missing. Convert this chapter again.")
+    }
+
+    @MainActor
+    @Test("a library brought from another Mac finds its audio, timing and cover, and measures the audio once")
+    func findsMovedAudio() async throws {
+        let directory = try TemporaryDirectory()
+        let id = UUID()
+        let folder = directory.url.appending(path: id.uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["001-One.m4a", "001-One.timing.json", "cover"] { try Data("x".utf8).write(to: folder.appending(path: name)) }
+        let old = "/Users/someone-else/Audio/\(id.uuidString)/"
+        var moved = book("Moved", id: id)
+        moved.coverPath = old + "cover"
+        moved.chapters = [Chapter(id: UUID(), index: 1, title: "One", text: "Text", status: .ready, audioPath: old + "001-One.m4a", timingPath: old + "001-One.timing.json", audioDuration: 90, resumePosition: 42)]
+        let service = LibraryPersistenceService(fileURL: directory.url.appending(path: "library.json"))
+        try service.save(PersistedLibrary(books: [moved], selectedBookID: nil))
+
+        let store = LibraryStore(persistence: service, audioRootURL: directory.url)
+        await store.loadPersistedLibraryIfNeeded()
+
+        let chapter = store.books[0].chapters[0]
+        #expect(chapter.isReady)
+        #expect(chapter.audioPath == folder.appending(path: "001-One.m4a").path)
+        #expect(chapter.timingPath == folder.appending(path: "001-One.timing.json").path)
+        #expect(chapter.resumePosition == 42)
+        #expect(store.books[0].coverPath == folder.appending(path: "cover").path)
+        #expect(store.books[0].duration == 90) // "x" is not audio: the saved length was used
     }
 
     @MainActor
@@ -198,7 +225,7 @@ struct LibraryPersistenceServiceTests {
 
         let slow = LibraryStore(persistence: service, audioRootURL: directory.url)
         async let loading: Void = slow.loadPersistedLibraryIfNeeded()
-        async let importing: Void = slow.importBook(from: source)
+        async let importing = slow.importBook(from: source)
         _ = await (loading, importing)
         #expect(slow.books.filter { $0.title == "Kept" }.count == 1)
     }
@@ -226,8 +253,8 @@ struct LibraryPersistenceServiceTests {
         #expect(store.persistenceError?.contains("could not be saved") == true)
     }
 
-    private func book(_ title: String) -> Book {
-        Book(id: UUID(), title: title, author: "A", chapterCount: 0, duration: 0, status: .imported, progress: 0, addedAt: .now)
+    private func book(_ title: String, id: UUID = UUID()) -> Book {
+        Book(id: id, title: title, author: "A", chapterCount: 0, duration: 0, status: .imported, progress: 0, addedAt: .now)
     }
 }
 

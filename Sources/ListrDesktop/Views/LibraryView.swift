@@ -168,7 +168,12 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var shelf: some View {
-        if libraryStore.books.isEmpty {
+        if libraryStore.isLoading {
+            Text("Opening the library…")
+                .font(.listr(14))
+                .foregroundStyle(ListrTheme.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if libraryStore.books.isEmpty {
             VStack(alignment: .leading, spacing: 16) {
                 Button("add a book", action: onImport)
                     .buttonStyle(BracketButtonStyle(size: 72, restColor: ListrTheme.faint))

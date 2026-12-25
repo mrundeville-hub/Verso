@@ -56,7 +56,7 @@ struct SettingsView: View {
                         .textSelection(.enabled)
                 }
             } footer: {
-                Text("A new voice applies to chapters converted from now on. To redo a finished book, open it and choose Regenerate Audio from the ⋯ menu.")
+                Text("A new voice applies to chapters converted from now on. To redo a finished book, open it and press Regenerate audio under “This book” on the right.")
                     .foregroundStyle(.secondary)
             }
 

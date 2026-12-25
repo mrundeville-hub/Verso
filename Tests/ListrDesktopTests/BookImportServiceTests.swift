@@ -161,8 +161,8 @@ extension BookImportServiceTests {
         </navMap></ncx>
         """)
         let longChapter = String(repeating: "A real chapter sentence. ", count: 200)
-        try archive.addData("one.xhtml", "<html><body><p>\(longChapter)</p></body></html>")
-        try archive.addData("two.xhtml", "<html><body><p>\(longChapter)</p></body></html>")
+        try archive.addData("one.xhtml", "<html><body><p>\(longChapter)<a href=\"n1.xhtml\">1</a></p></body></html>")
+        try archive.addData("two.xhtml", "<html><body><p>\(longChapter)<a href=\"n2.xhtml#top\">2</a></p></body></html>")
         for (index, note) in notes.enumerated() {
             try archive.addData("\(note).xhtml", "<html><body><p>\(index + 1) A short footnote.</p></body></html>")
         }
@@ -271,6 +271,90 @@ extension BookImportServiceTests {
         let chapters = try BookImportService().importBook(from: url).chapters
 
         #expect(chapters.map(\.title) == (isHeading ? ["Beginning", line] : ["Chapter 1"]))
+    }
+
+    @Test("every author of an FB2 book is named, each once")
+    func namesFB2CoAuthors() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "book.fb2")
+        try """
+        <FictionBook><description><title-info>
+        <author><first-name>Аркадий</first-name><last-name>Стругацкий</last-name></author>
+        <author><first-name>Борис</first-name><last-name>Стругацкий</last-name></author>
+        <author><first-name>Борис</first-name><last-name>Стругацкий</last-name></author>
+        <book-title>Пикник</book-title></title-info></description><body><section><p>Текст.</p></section></body></FictionBook>
+        """.write(to: url, atomically: true, encoding: .utf8)
+
+        #expect(try BookImportService().importBook(from: url).author == "Аркадий Стругацкий, Борис Стругацкий")
+    }
+
+    @Test("EPUB with prefixed elements, a bare & and two authors imports; a missing part is reported, one in another case is found")
+    func importsFlawedEPUB() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "flawed.epub")
+        let archive = try Archive(url: url, accessMode: .create)
+        try archive.addData("META-INF/container.xml", #"<c:container xmlns:c="u"><c:rootfiles><c:rootfile full-path="c.opf"/></c:rootfiles></c:container>"#)
+        try archive.addData("c.opf", """
+        <opf:package xmlns:opf="o" xmlns:dc="d"><opf:metadata><dc:title>War & Peace&nbsp;1</dc:title>
+        <dc:creator>Ann Lee</dc:creator><dc:creator>Bob Ray</dc:creator></opf:metadata>
+        <opf:manifest><opf:item id="a" href="Text/A.xhtml"/><opf:item id="b" href="b.xhtml"/></opf:manifest>
+        <opf:spine><opf:itemref idref="a"/><opf:itemref idref="b"/></opf:spine></opf:package>
+        """)
+        try archive.addData("text/a.xhtml", "<p>Here.</p>")
+
+        let book = try BookImportService().importBook(from: url)
+
+        #expect(book.title == "War & Peace 1")
+        #expect(book.author == "Ann Lee, Bob Ray")
+        #expect(book.chapters.map(\.text) == ["Here."])
+        #expect(book.warning?.contains("1 of its 2 parts") == true)
+    }
+
+    @Test("a copy-protected EPUB is refused; scrambled fonts alone are fine", arguments: ["a.xhtml", "font.otf"])
+    func refusesProtectedEPUB(encrypted: String) throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "drm.epub")
+        let archive = try Archive(url: url, accessMode: .create)
+        try archive.addData("META-INF/container.xml", #"<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>"#)
+        try archive.addData("META-INF/encryption.xml", """
+        <encryption xmlns:enc="e"><enc:EncryptedData><enc:CipherData><enc:CipherReference URI="\(encrypted)"/></enc:CipherData></enc:EncryptedData></encryption>
+        """)
+        try archive.addData("c.opf", #"<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>"#)
+        try archive.addData("a.xhtml", "<p>Text.</p>")
+
+        if encrypted == "font.otf" {
+            #expect(try BookImportService().importBook(from: url).chapters.count == 1)
+        } else {
+            #expect(throws: BookImportError.self) { try BookImportService().importBook(from: url) }
+        }
+    }
+
+    @Test("numbered poems are chapters, though short, and also when a contents page links to them")
+    func keepsNumberedPoems() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "poems.epub")
+        let archive = try Archive(url: url, accessMode: .create)
+        try archive.addData("META-INF/container.xml", #"<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>"#)
+        let ids = ["Preface"] + (1...30).map(String.init)
+        try archive.addData("c.opf", """
+        <package><manifest><item id="ncx" href="t.ncx" media-type="application/x-dtbncx+xml"/>\(ids.map { "<item id=\"i\($0)\" href=\"\($0).xhtml\"/>" }.joined())</manifest>
+        <spine toc="ncx">\(ids.map { "<itemref idref=\"i\($0)\"/>" }.joined())</spine></package>
+        """)
+        try archive.addData("t.ncx", "<ncx><navMap>\(ids.map { "<navPoint><navLabel><text>\($0)</text></navLabel><content src=\"\($0).xhtml\"/></navPoint>" }.joined())</navMap></ncx>")
+        for id in ids { try archive.addData("\(id).xhtml", "<p>Poem \(id).</p>" + (id == "Preface" ? "<a href=\"1.xhtml\">1</a>" : "")) }
+
+        #expect(try BookImportService().importBook(from: url).chapters.count == 31)
+    }
+
+    @Test("a UTF-8 book with one bad byte stays Russian")
+    func readsDamagedUTF8() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "book.txt")
+        var data = Data("Начало книги, которую читают вслух.".utf8)
+        data.insert(0xFF, at: 12)
+        try data.write(to: url)
+
+        #expect(try BookImportService().importBook(from: url).chapters[0].text == "Начало книги, которую читают вслух.")
     }
 
     @Test("TXT wrapped at a fixed width gets its paragraphs back")

@@ -20,23 +20,7 @@ struct ListrDesktopApp: App {
         _statsStore = State(initialValue: stats)
 
         playback.onListened = { stats.add($0) }
-        playback.onPosition = { bookID, chapterID, position, force in
-            library.updatePlaybackPosition(bookID: bookID, chapterID: chapterID, position: position, force: force)
-        }
-        playback.onChapterFinished = { bookID, chapterID in
-            // Finished chapter restarts from the top next time.
-            library.updatePlaybackPosition(bookID: bookID, chapterID: chapterID, position: 0)
-            guard let next = library.books.first(where: { $0.id == bookID })?.chapter(after: chapterID) else { return }
-            playback.play(bookID: bookID, chapter: next, speed: conversion.speed)
-        }
-        playback.onSkipChapter = { direction in
-            guard
-                let chapterID = playback.currentChapterID,
-                let book = library.books.first(where: { $0.id == playback.currentBookID }),
-                let chapter = direction > 0 ? book.chapter(after: chapterID) : book.chapter(before: chapterID)
-            else { return }
-            playback.play(bookID: book.id, chapter: chapter, speed: conversion.speed)
-        }
+        playback.connect(to: library, speed: { conversion.speed })
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 playback.stop()
