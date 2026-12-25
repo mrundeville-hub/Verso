@@ -346,6 +346,23 @@ extension BookImportServiceTests {
         #expect(try BookImportService().importBook(from: url).chapters.count == 31)
     }
 
+    @Test("a small tail of numbered notes is dropped, also when nothing links to it")
+    func dropsUnlinkedNotes() throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appending(path: "notes.epub")
+        let archive = try Archive(url: url, accessMode: .create)
+        try archive.addData("META-INF/container.xml", #"<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>"#)
+        let ids = ["One", "Two"] + (1...25).map(String.init)
+        try archive.addData("c.opf", """
+        <package><manifest><item id="ncx" href="t.ncx" media-type="application/x-dtbncx+xml"/>\(ids.map { "<item id=\"i\($0)\" href=\"\($0).xhtml\"/>" }.joined())</manifest>
+        <spine toc="ncx">\(ids.map { "<itemref idref=\"i\($0)\"/>" }.joined())</spine></package>
+        """)
+        try archive.addData("t.ncx", "<ncx><navMap>\(ids.map { "<navPoint><navLabel><text>\($0)</text></navLabel><content src=\"\($0).xhtml\"/></navPoint>" }.joined())</navMap></ncx>")
+        for id in ids { try archive.addData("\(id).xhtml", "<p>\(String(repeating: "Text. ", count: id.count == 3 ? 500 : 3))</p>") }
+
+        #expect(try BookImportService().importBook(from: url).chapters.map(\.title) == ["One", "Two"])
+    }
+
     @Test("a UTF-8 book with one bad byte stays Russian")
     func readsDamagedUTF8() throws {
         let directory = try TemporaryDirectory()
