@@ -8,7 +8,7 @@
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="Verso — your books, read aloud, on your Mac">
 <meta property="og:description" content="Local text-to-speech for your books, with the sentence being spoken set in brackets.">
-<meta property="og:image" content="https://mrundeville-hub.github.io/Verso/assets/reading.png">
+<meta property="og:image" content="https://mrundeville-hub.github.io/Verso/assets/social.png">
 <link rel="icon" href="assets/icon.png">
 <style>
 :root{--ground:#F5F5F1;--text:#111110;--sec:#6E6E6A;--up:#8A8A86;--faint:#BEBEBA;--rule:#D2D2CC;
@@ -83,22 +83,9 @@ input[type=range]::-webkit-slider-runnable-track{height:1px;background:var(--rul
 input[type=range]::-moz-range-track{height:1px;background:var(--rule)}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;margin-top:-6px;border-radius:50%;background:var(--text)}
 input[type=range]::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:50%;background:var(--text)}
-.real{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,4fr);gap:16px 24px;margin-top:clamp(56px,8vw,120px)}
-.real img{max-width:min(100%,870px);border:1px solid var(--rule)}
 
 /* library */
-.search{display:block;width:100%;font:inherit;color:var(--text);background:none;border:0;border-radius:0;padding:6px 0;margin-bottom:10px;-webkit-appearance:none;appearance:none}
-.search::placeholder{color:var(--up);opacity:1}
-.views{display:flex;gap:14px;margin-bottom:22px}
-.views b{font-weight:400;color:var(--text)}
-.titles{list-style:none;margin-bottom:clamp(56px,8vw,120px);min-height:1em}
-.titles li{display:flex;justify-content:space-between;align-items:center;gap:24px}
-.titles .t{font-size:clamp(30px,5.1vw,72px);line-height:1.08;letter-spacing:-.035em;color:var(--faint);transition:color .12s ease-out}
-.titles li:hover .t,.titles .now .t{color:var(--text)}
-.titles .m{flex:none;text-align:right;font-size:14px;line-height:1.3}
-.titles .m span{display:block;color:var(--sec)}
-.none{color:var(--sec)}
-.shot+.shot{margin-top:clamp(40px,6vw,88px)}
+.cap+.shot{margin-top:clamp(40px,6vw,88px)}
 
 /* voices */
 .group{margin-bottom:clamp(24px,3vw,40px)}
@@ -130,8 +117,6 @@ h3{font-weight:400;font-size:clamp(28px,3.4vw,48px);line-height:1.05;letter-spac
 .totals{max-width:420px;font-size:14px}
 .totals div{display:flex;justify-content:space-between;padding:5px 0;color:var(--sec)}
 .totals b{font-weight:400;color:var(--text)}
-.chapters{display:flex;flex-wrap:wrap;gap:10px 14px;max-width:420px;margin:28px 0 10px}
-.chapters i{width:6px;height:6px;border-radius:50%;background:var(--text)}
 
 /* keyboard */
 .keys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;margin-left:calc(20% + 19px)}
@@ -152,10 +137,9 @@ footer .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24
 @media (max-width:760px){
   .nav .gh{display:none}
   .nav .wrap{font-size:13px;justify-content:space-between;gap:8px}
-  .head,.demo,.real,.cmd{grid-template-columns:minmax(0,1fr)}
+  .head,.demo,.cmd{grid-template-columns:minmax(0,1fr)}
   .demo>*,.note,.cmd p:last-child{grid-column:1}
   .demo .langs{grid-row:auto;flex-direction:row;gap:16px;margin-bottom:18px}
-  .titles .m{display:none}
   .stay{grid-template-columns:minmax(0,1fr)}
   .float{position:static;margin:0 0 40px}
   .float img{max-height:none;width:min(100%,340px)}
@@ -176,12 +160,10 @@ footer .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24
   @keyframes h1b{0%,46%{color:var(--up)}50%,100%{color:var(--text)}}
   @keyframes h1c{0%,46%{opacity:1}50%,100%{opacity:0}}
   @keyframes h1d{0%,46%{opacity:0}50%,100%{opacity:1}}
-  /* voices take turns, chapters get voiced one by one */
+  /* voices take turns */
   .v{animation:turn 14.4s calc(var(--i)*1.8s) infinite}
   @keyframes turn{0%,1%{color:var(--faint)}3%,11%{color:var(--text)}13.5%,100%{color:var(--faint)}}
   .v:hover{animation:none}
-  .chapters i{animation:voiced 12s calc(var(--i)*.4s) infinite both}
-  @keyframes voiced{0%{background:var(--faint)}2%,100%{background:var(--text)}}
   @supports (animation-timeline:view()){
     .shot img{animation:rise linear both;animation-timeline:view();animation-range:entry 0% entry 65%}
     @keyframes rise{from{opacity:.3;transform:translateY(48px) scale(.94)}to{opacity:1;transform:none}}
@@ -209,10 +191,9 @@ footer .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24
   </h1>
   <p class="lede">Verso turns FB2, EPUB and TXT books into audiobooks with voices that run on your Mac, and keeps your place in the text while it reads.</p>
   <p class="cta"><a class="b" href="https://github.com/mrundeville-hub/Verso">[view on github]</a> <a class="b" href="#build">[build it]</a></p>
-  <picture class="shot">
-    <source srcset="assets/reading-dark.png" media="(prefers-color-scheme:dark)" width="3000" height="1915">
-    <img src="assets/reading.png" width="2400" height="1767" alt="Verso reading a book aloud: a page of prose with one sentence in black inside square brackets, the text already heard in faint grey, and a giant [pause] below">
-  </picture>
+  <div class="shot">
+    <img src="assets/reading.webp" width="2400" height="1564" alt="Verso reading Alice in Wonderland aloud: the cover on the left, half of it still behind ribbed glass, and the page on the right with one sentence inside square brackets">
+  </div>
 </section>
 
 <section class="sec wrap" id="read">
@@ -238,36 +219,22 @@ footer .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24
     </div>
     <input type="range" id="seek" min="0" value="0" aria-label="Position in the chapter">
   </div>
-  <div class="real">
-    <p class="label">[Recorded in the app]</p>
-    <img src="assets/readalong.gif" width="870" height="390" loading="lazy" alt="Screen recording of Verso reading Russian prose aloud, the brackets hopping from sentence to sentence">
-  </div>
 </section>
 
 <section class="sec wrap" id="library">
   <div class="head">
     <p class="label">[Library]</p>
-    <h2>A library set in type. <span>Every book is a giant bracketed title. Prefer pictures? Switch to covers or Cover Flow.</span></h2>
+    <h2>In the colours of your book. <span>The window takes its colours from the cover. The book you are with stands at the top, the rest of the shelf below it.</span></h2>
+    <p class="note">The cover waits behind ribbed glass and comes out as the chapter plays.</p>
   </div>
-  <p class="label views"><span>View</span> <b>[Titles]</b> <span>Covers</span> <span>Cover Flow</span></p>
-  <input class="search" id="search" type="search" placeholder="Type to search" aria-label="Search the library" autocomplete="off">
-  <ul class="titles" id="titles">
-    <li class="now"><span class="t">[alice’s adventures in wonderland]</span><span class="m">Lewis Carroll<span>playing</span></span></li>
-    <li lang="ru"><span class="t">[анна каренина]</span><span class="m">Лев Толстой<span lang="en">62% voiced</span></span></li>
-    <li><span class="t">[moby-dick]</span><span class="m">Herman Melville<span>not voiced yet</span></span></li>
-    <li><span class="t">[the merchant of venice]</span><span class="m">William Shakespeare<span>not voiced yet</span></span></li>
-    <li><span class="t">[walden]</span><span class="m">Henry David Thoreau<span>not voiced yet</span></span></li>
-    <li><span class="t">[ulysses]</span><span class="m">James Joyce<span>not voiced yet</span></span></li>
-  </ul>
-  <picture class="shot">
-    <source srcset="assets/library-dark.png" media="(prefers-color-scheme:dark)" width="3000" height="1915">
-    <img src="assets/library.png" width="2400" height="1767" loading="lazy" alt="Verso library in the titles view: book titles as giant bracketed lowercase words, the one playing in black, with a sidebar showing the current book's cover and five weeks of listening">
-  </picture>
-  <p class="label cap">Titles</p>
-  <picture class="shot" style="display:block">
-    <img src="assets/covers.png" width="3000" height="1915" loading="lazy" alt="Verso library in the covers view: a grid of book covers with title, author and how much of each is voiced">
-  </picture>
-  <p class="label cap">Covers</p>
+  <div class="shot">
+    <img src="assets/library.webp" width="2400" height="1564" loading="lazy" alt="Verso library: the current book large at the top over its cover behind ribbed glass, with one button to resume, and a shelf of covers below">
+  </div>
+  <p class="label cap">Library</p>
+  <div class="shot">
+    <img src="assets/book.webp" width="2400" height="1564" loading="lazy" alt="A partly voiced book in Verso: listen now, or pick a voice and voice the rest, with the chapters below">
+  </div>
+  <p class="label cap">A book, partly voiced</p>
 </section>
 
 <section class="sec wrap" id="voices">
@@ -291,7 +258,7 @@ footer .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24
 
 <section class="sec wrap stay" id="more">
   <div class="float">
-    <img src="assets/floating.png" width="816" height="1440" loading="lazy" alt="Verso's floating window: a tall, narrow reading window with the current sentence in brackets, small [pause] and [close] controls and a progress line">
+    <img src="assets/floating.webp" width="896" height="1456" loading="lazy" alt="Verso's floating window: a tall, narrow reading window with the current sentence in brackets, small player controls and a progress line">
     <p class="label">Keep scrolling. It stays.</p>
   </div>
   <div>
@@ -310,14 +277,12 @@ footer .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24
         <div>2026 <b>1 h 56 min</b></div>
         <div>Streak <b>1 day</b></div>
       </div>
-      <p style="margin-top:28px">A speed slider, and a sleep timer that stops after a number of minutes or at the end of the chapter.</p>
+      <p style="margin-top:28px">Speed from 0.75× to 2×, and a sleep timer that stops after a number of minutes or at the end of the chapter.</p>
     </div>
     <div class="blk">
       <p class="label">[Formats]</p>
       <h3>FB2, EPUB, TXT.</h3>
       <p>Voicing runs chapter by chapter and picks up where it stopped. Chapters unlock one by one, so you can start listening while the rest are still being voiced.</p>
-      <div class="chapters" id="chapters" aria-hidden="true"></div>
-      <p class="label">A dot is a chapter</p>
     </div>
     <div class="blk">
       <p class="label">[Private]</p>
@@ -335,10 +300,10 @@ footer .row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 24
   <dl class="keys">
     <div><dt>space</dt><dd>play or pause</dd></div>
     <div><dt>esc</dt><dd>back to the library</dd></div>
-    <div><dt>⌘1 ⌘2 ⌘3</dt><dd>library, reading, voicing</dd></div>
+    <div><dt>⌘1 ⌘2 ⌘3 ⌘4</dt><dd>library, reading, voices, stats</dd></div>
     <div><dt>⇧⌘O</dt><dd>floating window</dd></div>
-    <div><dt>⌃⌘S</dt><dd>notes column</dd></div>
-    <div><dt>⌥⌘S</dt><dd>sidebar</dd></div>
+    <div><dt>⌘F</dt><dd>search</dd></div>
+    <div><dt>⌘O</dt><dd>add a book</dd></div>
   </dl>
 </section>
 
@@ -459,23 +424,13 @@ $$('[data-lang]').forEach(b => b.onclick = () => {
 // the voice only speaks while the page is in view, and never starts by itself for reduced motion
 new IntersectionObserver(([e]) => { if (!paused) play(e.isIntersecting); }, { threshold: .35 }).observe($('#demo'));
 
-// ---- library: type to search
-$('#search').oninput = e => {
-  const q = e.target.value.trim().toLowerCase(), list = $('#titles');
-  let hits = 0;
-  $$('#titles li:not(.none)').forEach(li => { const hit = li.textContent.toLowerCase().includes(q); li.hidden = !hit; hits += hit; });
-  $('#titles .none')?.remove();
-  if (!hits) list.append(el('li', 'none', 'No books match.'));
-};
-
-// ---- five weeks of listening (dot size = minutes that day) and chapter dots
+// ---- five weeks of listening (dot size = minutes that day)
 const minutes = { 1: 10, 9: 10, 22: 12, 23: 26, 24: 12, 31: 30, 34: 8 };
 $('#dots').append(...Array.from({ length: 35 }, (_, i) => {
   const d = el('i', '');
   if (minutes[i]) d.style.cssText = `--d:${minutes[i]}px;--t:${Object.keys(minutes).indexOf('' + i) * .12}s`;
   return d;
 }));
-$('#chapters').append(...Array.from({ length: 28 }, (_, i) => { const d = el('i', ''); d.style.setProperty('--i', i); return d; }));
 new IntersectionObserver(([e], io) => { if (e.isIntersecting) { e.target.classList.add('in'); io.disconnect(); } }, { threshold: .6 }).observe($('#dots'));
 
 // ---- nav: the section you are in is the current word

@@ -149,4 +149,4 @@ Chapters converted before this existed keep their estimated timings until you re
 
 Settings → **Play a sample sentence** reads one sentence with the chosen voice. Use it to compare
 voices before committing to a long book. To redo a book in another voice, open it and press
-**Regenerate audio** under “This book” on the right (View → Show Sidebar). Each chapter keeps its old audio until the new one is ready.
+**Voice again…** in its “…” menu. Each chapter keeps its old audio until the new one is ready.

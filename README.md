@@ -20,37 +20,27 @@
   <img src="docs/assets/hero.svg" width="100%" alt="Animated read-along: the spoken sentence in black inside square brackets, heard text fading to grey">
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/reading-dark.png">
-  <img src="docs/assets/reading.png" width="100%" alt="Verso reading a book: the current sentence in black inside brackets, the heard part faint, a giant [pause] below">
-</picture>
+<img src="docs/assets/reading.webp" width="100%" alt="Verso reading a book: the cover on the left, half of it still behind ribbed glass, and the page on the right with the spoken sentence in brackets">
 
 <br>
 
 ## Read along
 
-The page you are hearing stays still while the brackets walk down it, sentence by sentence. What you have heard fades, what is coming waits in grey, and when the voice reaches the last line the next page fades in. Click any word and the audio jumps there.
+The page you are hearing stays still while the brackets walk down it, sentence by sentence. What you have heard fades, what is coming waits, and when the voice reaches the last line the next page fades in. Click any word and the audio jumps there.
 
-<p align="center">
-  <img src="docs/assets/readalong.gif" width="760" alt="A real recording of Verso: the bracket hops from sentence to sentence through a page of dialogue">
-</p>
+The cover stands beside the page behind ribbed glass, and comes out from behind it as the chapter plays. A few seconds into reading it dims; move the mouse and it is back.
 
-## A library made of words
+## A window in the colours of the book
 
-Every book is its title, set large and lowercase. The one you are listening to is black, the rest wait in grey until you point at them. Start typing to search. Switch to covers or Cover Flow when you would rather look than read.
+Verso takes its colours from the cover of the book you are with. The library opens on that book with one button to carry on, and the shelf below it shows what is ready, what is being voiced and what is not voiced yet. Prefer to flip through covers? Cover Flow is in the same menu as sorting.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/library-dark.png">
-  <img src="docs/assets/library.png" width="100%" alt="The library: giant bracketed titles, the playing book in black, a continue-listening card and a five-week dot grid on the right">
-</picture>
+<img src="docs/assets/library.webp" width="100%" alt="The library: the current book large at the top over its cover behind ribbed glass, and a shelf of covers below">
 
-<img src="docs/assets/covers.png" width="100%" alt="The library as a grid of covers">
+<img src="docs/assets/book.webp" width="100%" alt="A partly voiced book: listen now, or pick a voice and voice the rest">
 
 ## Voices that live on your Mac
 
-<img src="docs/assets/voices.svg" width="100%" alt="Voice names taking turns in giant brackets: irina, denis, dmitri, ruslan, svetlana">
-
-<img src="docs/assets/voices.png" width="100%" alt="The voicing screen: giant bracketed voice names grouped by engine, each with a [preview] link">
+<img src="docs/assets/voices.webp" width="100%" alt="The Voices screen: every installed voice with a button to hear a sample and a mark on the chosen one">
 
 | Engine | Where it runs | Voices |
 | --- | --- | --- |
@@ -66,9 +56,9 @@ Preview a voice before you commit a book to it. Books are voiced chapter by chap
 
 <table>
   <tr>
-    <td width="42%"><img src="docs/assets/floating.png" alt="The floating reading window: a tall narrow page with the current sentence in brackets"></td>
+    <td width="42%"><img src="docs/assets/floating.webp" alt="The floating reading window: a tall narrow page with the current sentence in brackets"></td>
     <td>
-      <b>[floating window]</b> puts the page in a tall window that stays on top of other apps, with its own play, pause and skip. Read along in the corner of your screen while you work, or let it run and glance over when a line catches your ear.<br><br>
+      <b>The floating window</b> puts the page in a tall window that stays on top of other apps, with its own play, pause and skip. Read along in the corner of your screen while you work, or let it run and glance over when a line catches your ear.<br><br>
       <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> opens and closes it.
     </td>
   </tr>
@@ -81,17 +71,18 @@ Preview a voice before you commit a book to it. Books are voiced chapter by chap
 ## Everything else
 
 - **Formats:** FB2, EPUB and TXT, with covers and chapters.
-- **Where you are:** a dot for every chapter, speed from 0.75× to 2×, a sleep timer that stops after some minutes or at the end of the chapter.
+- **One player everywhere:** chapters, speed from 0.75× to 2× and a sleep timer that stops after some minutes or at the end of the chapter, on every screen.
 - **Private:** no account and no cloud. Books, audio and stats stay on your Mac, unless you pick the online Edge voices.
-- **Quiet layout:** hide the notes column or the sidebar and the page takes the room.
+- **Updates:** Verso ▸ Check for Updates… asks GitHub for a newer release and installs it. It never looks on its own.
 
 | Keys | |
 | --- | --- |
 | <kbd>space</kbd> | play / pause |
 | <kbd>esc</kbd> | back to the library |
-| <kbd>⌘</kbd><kbd>1</kbd> <kbd>⌘</kbd><kbd>2</kbd> <kbd>⌘</kbd><kbd>3</kbd> | library / reading / voicing |
+| <kbd>⌘</kbd><kbd>1</kbd> <kbd>⌘</kbd><kbd>2</kbd> <kbd>⌘</kbd><kbd>3</kbd> <kbd>⌘</kbd><kbd>4</kbd> | library / reading / voices / stats |
+| <kbd>⌘</kbd><kbd>F</kbd> | search |
+| <kbd>⌘</kbd><kbd>O</kbd> | add a book |
 | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> | floating window |
-| <kbd>⌃</kbd><kbd>⌘</kbd><kbd>S</kbd> / <kbd>⌥</kbd><kbd>⌘</kbd><kbd>S</kbd> | hide the notes / the sidebar |
 
 ## Build
 
@@ -103,7 +94,7 @@ cd Verso
 script/build_and_run.sh      # builds dist/Verso.app and opens it
 ```
 
-`swift build` and `swift test` work as usual. The neural voices are set up separately, see [`docs/VOICES.md`](docs/VOICES.md).
+`swift build` and `swift test` work as usual. `script/build_and_run.sh --zip` packs `dist/Verso.zip`, the file Check for Updates looks for in a GitHub release tagged `v` and the version in the script. The neural voices are set up separately, see [`docs/VOICES.md`](docs/VOICES.md).
 
 ## License
 
