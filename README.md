@@ -86,7 +86,9 @@ Preview a voice before you commit a book to it. Books are voiced chapter by chap
 
 ## Build
 
-Verso needs macOS 15 or later and a Swift toolchain (Xcode or the command-line tools).
+Ready-made for Macs with Apple silicon: [download Verso.zip](https://github.com/mrundeville-hub/Verso/releases/latest/download/Verso.zip). The app is not notarized, so the first time allow it in System Settings ▸ Privacy & Security ▸ Open Anyway.
+
+To build it yourself you need macOS 15 or later and a Swift toolchain (Xcode or the command-line tools).
 
 ```bash
 git clone https://github.com/mrundeville-hub/Verso.git
