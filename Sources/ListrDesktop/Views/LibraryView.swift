@@ -20,7 +20,6 @@ struct LibraryView: View {
     @AppStorage("library.layout") private var layout = Layout.grid
     @State private var filter = ShelfFilter.all
     @State private var isConfirmingVoiceAll = false
-    @State private var isScrolled = false
 
     private enum Layout: String {
         case grid, coverFlow // the values saved by earlier versions
@@ -100,16 +99,7 @@ struct LibraryView: View {
                 }
             }
         }
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 8 } action: { _, now in isScrolled = now }
-        .overlay(alignment: .top) {
-            // Covers pass under the top bar without running into its words.
-            palette.ground.opacity(0.94)
-                .overlay(alignment: .bottom) { palette.rule.frame(height: 1) }
-                .frame(height: TopBar.height)
-                .opacity(isScrolled ? 1 : 0)
-                .animation(.easeOut(duration: 0.15), value: isScrolled)
-                .allowsHitTesting(false)
-        }
+        .modifier(GroundUnderTopBar())
     }
 
     private var shelfBar: some View {
@@ -219,6 +209,26 @@ struct LibraryView: View {
 
     private func voice(_ books: [Book]) {
         libraryStore.convert(bookIDs: books.map(\.id), configuration: conversionStore.activeConfiguration)
+    }
+}
+
+/// Covers pass under the top bar without running into its words. The state is kept here, so that
+/// the first turn of the wheel does not work the whole shelf out again.
+private struct GroundUnderTopBar: ViewModifier {
+    @Environment(\.palette) private var palette
+    @State private var isScrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 8 } action: { _, now in isScrolled = now }
+            .overlay(alignment: .top) {
+                palette.ground.opacity(0.94)
+                    .overlay(alignment: .bottom) { palette.rule.frame(height: 1) }
+                    .frame(height: TopBar.height)
+                    .opacity(isScrolled ? 1 : 0)
+                    .animation(.easeOut(duration: 0.15), value: isScrolled)
+                    .allowsHitTesting(false)
+            }
     }
 }
 
@@ -346,7 +356,10 @@ private struct BookCell: View {
             VStack(alignment: .leading, spacing: 9) {
                 ListrCover(seed: book.title, imagePath: book.coverPath)
                     .aspectRatio(2 / 3, contentMode: .fit)
-                    .shadow(color: .black.opacity(isHovered ? 0.4 : 0.25), radius: isHovered ? 12 : 7, y: isHovered ? 8 : 5)
+                    .background {
+                        // Cast by a plain shape: a shadow worked out from the picture is redrawn as it moves.
+                        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.black).shadow(color: .black.opacity(0.4), radius: 7, y: 5)
+                    }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.title).font(.listr(13, .medium)).foregroundStyle(palette.text)
                     Text(book.author).font(.listr(12)).foregroundStyle(palette.secondary)
@@ -404,7 +417,7 @@ private struct BookCell: View {
     }
 }
 
-/// White on any cover, light or dark theme alike.
+/// White on any cover.
 private struct CoverBadgeStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

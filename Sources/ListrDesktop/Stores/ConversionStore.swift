@@ -187,6 +187,21 @@ final class ConversionStore {
         defaultProjectRoot.appendingPathComponent(".tools/piper-voices").path
     }
 
+    /// The folder with the neural voices when macOS keeps the app out of it, as it does with the
+    /// Desktop until the user allows it. The voices are then missing from every list.
+    static func lockedVoicesFolder(defaults: UserDefaults = .standard) -> URL? {
+        guard let root = defaults.string(forKey: Keys.projectRoot) else { return nil }
+        let tools = URL(fileURLWithPath: root).appendingPathComponent(".tools")
+        do {
+            _ = try FileManager.default.contentsOfDirectory(atPath: tools.path)
+            return nil
+        } catch CocoaError.fileReadNoPermission {
+            return tools
+        } catch {
+            return nil // not there at all: nothing to allow
+        }
+    }
+
     /// The folder with `.tools`, where the neural voices are installed: the project the app was
     /// built in, also after the app is moved to /Applications. On a Mac without the project it is
     /// ~/Library/Application Support/ListrDesktop.

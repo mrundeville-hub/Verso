@@ -14,16 +14,16 @@ struct BookPaletteTests {
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
-    @Test("small text reads on every ground, whatever the hue", arguments: [false, true])
-    func textIsReadable(dark: Bool) {
+    @Test("small text reads on every ground, whatever the hue")
+    func textIsReadable() {
         let hues: [Double?] = [nil] + (0..<72).map { Double($0) / 72 }
         for hue in hues {
             let palette = BookPalette(hue: hue)
             let accent: BookPalette.Role = hue == nil ? .greyAccent : .accent
             for ground in [BookPalette.Role.ground, .raised] {
                 for role in [BookPalette.Role.text, .secondary, .faint, accent] {
-                    let ratio = contrast(palette.components(role, dark: dark), palette.components(ground, dark: dark))
-                    #expect(ratio >= 4.5, "hue \(hue ?? -1), dark \(dark): \(ratio)")
+                    let ratio = contrast(palette.components(role), palette.components(ground))
+                    #expect(ratio >= 4.5, "hue \(hue ?? -1): \(ratio)")
                 }
             }
         }
@@ -46,7 +46,7 @@ struct BookPaletteTests {
     @Test("a red cover gives red, a white one with a small red stamp stays grey")
     func hueOfCover() throws {
         let red = CGColor(srgbRed: 0.8, green: 0.15, blue: 0.1, alpha: 1), white = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-        let accent = BookPalette(cover: try picture(red)).components(.accent, dark: true)
+        let accent = BookPalette(cover: try picture(red)).components(.accent)
         #expect(accent.r > accent.g + 0.2 && accent.r > accent.b + 0.2)
         #expect(BookPalette(cover: try picture(white, stamp: red)) == .neutral)
     }
@@ -112,5 +112,30 @@ struct BookPaletteTests {
     @Test("a chapter that is only a number is called a chapter")
     func label() {
         #expect(book([.pending]).chapters[0].label == "Chapter 1")
+    }
+}
+
+@Suite("Voices the app is kept out of")
+struct LockedVoicesTests {
+    @Test("a voices folder that cannot be read is reported, an open or absent one is not")
+    func lockedFolder() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: "listr-locked-\(UUID().uuidString)")
+        let tools = root.appending(path: ".tools")
+        try files.createDirectory(at: tools, withIntermediateDirectories: true)
+        let suite = "listr-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tools.path)
+            try? files.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        #expect(ConversionStore.lockedVoicesFolder(defaults: defaults) == nil)
+        defaults.set(root.path, forKey: "tools.projectRoot")
+        #expect(ConversionStore.lockedVoicesFolder(defaults: defaults) == nil)
+        try files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: tools.path)
+        #expect(ConversionStore.lockedVoicesFolder(defaults: defaults) != nil)
+        defaults.set(root.path + "/gone", forKey: "tools.projectRoot")
+        #expect(ConversionStore.lockedVoicesFolder(defaults: defaults) == nil)
     }
 }

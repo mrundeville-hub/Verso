@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// The colours of the window, taken from one book: neutrals carry a trace of the cover's hue,
@@ -9,19 +8,18 @@ struct BookPalette: Equatable, Sendable {
 
     static let neutral = BookPalette(hue: nil)
 
-    /// Lightness and strength of one role, in OKLCH, for each appearance. Lightness alone decides
-    /// contrast there, so text stays readable whatever the hue; BookPaletteTests checks it.
+    /// Lightness and strength of one role, in OKLCH. Lightness alone decides contrast there, so
+    /// text stays readable whatever the hue; BookPaletteTests checks it.
     struct Role: Sendable {
-        let light: (l: Double, c: Double)
-        let dark: (l: Double, c: Double)
+        let l, c: Double
 
-        static let ground = Role(light: (0.975, 0.003), dark: (0.18, 0.010))
-        static let raised = Role(light: (1, 0), dark: (0.225, 0.013))
-        static let text = Role(light: (0.20, 0.010), dark: (0.965, 0.003))
-        static let secondary = Role(light: (0.44, 0.018), dark: (0.75, 0.018))
-        static let faint = Role(light: (0.52, 0.018), dark: (0.62, 0.018))
-        static let accent = Role(light: (0.50, 0.16), dark: (0.70, 0.15))
-        static let greyAccent = Role(light: (0.35, 0), dark: (0.87, 0))
+        static let ground = Role(l: 0.18, c: 0.010)
+        static let raised = Role(l: 0.225, c: 0.013)
+        static let text = Role(l: 0.965, c: 0.003)
+        static let secondary = Role(l: 0.75, c: 0.018)
+        static let faint = Role(l: 0.62, c: 0.018)
+        static let accent = Role(l: 0.70, c: 0.15)
+        static let greyAccent = Role(l: 0.87, c: 0)
     }
 
     var ground: Color { color(.ground) }
@@ -36,18 +34,15 @@ struct BookPalette: Equatable, Sendable {
     var hover: Color { text.opacity(0.07) }
 
     private func color(_ role: Role) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let rgb = components(role, dark: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
-            return NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
-        })
+        let rgb = components(role)
+        return Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b)
     }
 
     /// sRGB of a role, 0...1.
-    func components(_ role: Role, dark: Bool) -> (r: Double, g: Double, b: Double) {
-        let (l, c) = dark ? role.dark : role.light
-        let chroma = hue == nil ? 0 : c
+    func components(_ role: Role) -> (r: Double, g: Double, b: Double) {
+        let chroma = hue == nil ? 0 : role.c
         let angle = (hue ?? 0) * 2 * .pi
-        return OKLab(l: l, a: chroma * cos(angle), b: chroma * sin(angle)).sRGB
+        return OKLab(l: role.l, a: chroma * cos(angle), b: chroma * sin(angle)).sRGB
     }
 }
 

@@ -12,6 +12,9 @@ struct ListrDesktopApp: App {
 
     // Wired here and not in a view: playback goes on with the window closed, and so must saving.
     init() {
+        // Dark whatever the system is set to: windows, menus, dialogs and the floating window alike.
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+
         let library = LibraryStore(), conversion = ConversionStore(), playback = PlaybackStore(), stats = ListeningStatsStore()
         _libraryStore = State(initialValue: library)
         _conversionStore = State(initialValue: conversion)

@@ -9,6 +9,7 @@ struct VoicingView: View {
     let onOpen: (Book) -> Void
 
     @State private var preview = VoicePreviewService()
+    @State private var isVoicesFolderLocked = false
 
     var body: some View {
         GeometryReader { geo in
@@ -23,6 +24,7 @@ struct VoicingView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .onAppear { isVoicesFolderLocked = ConversionStore.lockedVoicesFolder() != nil }
     }
 
     // MARK: The voices
@@ -39,6 +41,21 @@ struct VoicingView: View {
                 .font(.listr(14))
                 .foregroundStyle(palette.secondary)
                 .padding(.top, 8)
+            if isVoicesFolderLocked {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Your installed voices are missing here because macOS keeps Verso out of their folder. Allow it under Files and Folders, then open Verso again.")
+                        .font(.listr(13))
+                        .lineSpacing(3)
+                        .foregroundStyle(palette.text)
+                    Button("Open Files and Folders…") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!)
+                    }
+                    .buttonStyle(.listrSecondary)
+                }
+                .padding(14)
+                .background(palette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.top, 16)
+            }
             if let problem {
                 Text(problem)
                     .font(.listr(13))

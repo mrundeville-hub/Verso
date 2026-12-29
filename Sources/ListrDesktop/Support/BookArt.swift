@@ -112,9 +112,22 @@ enum CoverFile {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true, // decode here, not at the first drawing
             kCGImageSourceThumbnailMaxPixelSize: maxPixels
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    static func size(at path: String?) -> CGSize? {
+        guard
+            let path, let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+            let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
+            width > 0, height > 0
+        else { return nil }
+        let isTurned = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+        return isTurned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
     }
 
     /// For a book without a picture: soft blots of light whose hues are fixed by the title.
