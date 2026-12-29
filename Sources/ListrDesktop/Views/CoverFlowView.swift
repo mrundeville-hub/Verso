@@ -9,6 +9,9 @@ struct CoverFlowView: View {
     let books: [Book]
     let onOpen: (Book) -> Void
 
+    /// Measured against the view: the scroll view's own space starts after its margins on newer systems.
+    nonisolated private static let space = "coverFlow"
+
     @State private var centeredID: Book.ID?
     @FocusState private var isFocused: Bool
 
@@ -31,7 +34,7 @@ struct CoverFlowView: View {
                             CoverFlowItem(book: book, size: size)
                                 .visualEffect { content, proxy in
                                     // -1…1 across the first neighbour on each side, then held.
-                                    let distance = (proxy.frame(in: .scrollView(axis: .horizontal)).midX - viewport / 2) / step
+                                    let distance = (proxy.frame(in: .named(Self.space)).midX - viewport / 2) / step
                                     let turn = min(max(distance, -1), 1)
                                     return content
                                         .rotation3DEffect(.degrees(-turn * 62), axis: (0, 1, 0), perspective: 0.6)
@@ -65,6 +68,7 @@ struct CoverFlowView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity)
+            .coordinateSpace(.named(Self.space))
         }
         .background {
             LinearGradient(colors: [.black, Color(white: 0.09)], startPoint: .top, endPoint: .bottom)
