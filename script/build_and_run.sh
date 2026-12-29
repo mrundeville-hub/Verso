@@ -6,8 +6,8 @@ APP_NAME="ListrDesktop"   # executable and process name; kept so data and defaul
 DISPLAY_NAME="Verso"      # what Finder, the Dock and the menu bar show
 BUNDLE_ID="dev.listr.desktop"
 MIN_SYSTEM_VERSION="15.0"
-APP_VERSION="1.0.0"
-BUILD_NUMBER="1"
+APP_VERSION="1.1.0"       # a release is tagged v$APP_VERSION; Check for Updates compares the two
+BUILD_NUMBER="2"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -23,7 +23,7 @@ pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 
 # What leaves this Mac is optimized; the everyday build stays quick to make and to debug.
 CONFIGURATION=debug
-case "$MODE" in --dmg|dmg|--notarize|notarize) CONFIGURATION=release ;; esac
+case "$MODE" in --zip|zip|--dmg|dmg|--notarize|notarize) CONFIGURATION=release ;; esac
 swift build -c "$CONFIGURATION"
 BUILD_BINARY="$(swift build -c "$CONFIGURATION" --show-bin-path)/$APP_NAME"
 
@@ -110,6 +110,10 @@ case "$MODE" in
     echo "$APP_NAME did not start" >&2
     exit 1
     ;;
+  --zip|zip)
+    # What Check for Updates downloads: attach it to the GitHub release under this very name.
+    ditto -c -k --keepParent "$APP_BUNDLE" "$DIST_DIR/$DISPLAY_NAME.zip"
+    ;;
   --dmg|dmg)
     # ponytail: bare hdiutil, no fancy DMG layout
     hdiutil create -volname "$DISPLAY_NAME" -srcfolder "$APP_BUNDLE" -ov -format UDZO "$DIST_DIR/$DISPLAY_NAME.dmg"
@@ -128,7 +132,7 @@ case "$MODE" in
     echo "Notarized and stapled: $DMG"
     ;;
   *)
-    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--dmg|--notarize]" >&2
+    echo "usage: $0 [run|--debug|--logs|--telemetry|--verify|--zip|--dmg|--notarize]" >&2
     exit 2
     ;;
 esac

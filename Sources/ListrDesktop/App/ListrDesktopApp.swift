@@ -8,6 +8,7 @@ struct ListrDesktopApp: App {
     @State private var overlayStore = OverlayStore()
     @State private var statsStore: ListeningStatsStore
     @State private var overlayWindowController = OverlayWindowController()
+    @State private var updateStore = UpdateStore()
     @FocusedValue(\.isAddingBook) private var isAddingBook
 
     // Wired here and not in a view: playback goes on with the window closed, and so must saving.
@@ -65,6 +66,10 @@ struct ListrDesktopApp: App {
                 .fixedSize(horizontal: false, vertical: true) // window hugs the form
         }
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(updateStore.menuTitle) { Task { await updateStore.check() } }
+                    .disabled(updateStore.phase != .idle)
+            }
             CommandGroup(after: .newItem) {
                 Button("Add Book…") { isAddingBook?.wrappedValue = true }
                     .keyboardShortcut("o")
