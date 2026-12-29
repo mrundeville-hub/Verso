@@ -6,8 +6,8 @@ APP_NAME="ListrDesktop"   # executable and process name; kept so data and defaul
 DISPLAY_NAME="Verso"      # what Finder, the Dock and the menu bar show
 BUNDLE_ID="dev.listr.desktop"
 MIN_SYSTEM_VERSION="15.0"
-APP_VERSION="1.1.0"       # a release is tagged v$APP_VERSION; Check for Updates compares the two
-BUILD_NUMBER="2"
+APP_VERSION="1.1.1"       # a release is tagged v$APP_VERSION; Check for Updates compares the two
+BUILD_NUMBER="3"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"

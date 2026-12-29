@@ -16,6 +16,7 @@ struct ContentView: View {
     @AppStorage("library.openBookID") private var openBookIDString = ""
     @State private var isImporterPresented = false
     @State private var bookPendingRemoval: Book?
+    @State private var bookPendingAudioDeletion: Book?
     @State private var query = ""
     @FocusState private var isSearchFocused: Bool
     @State private var art: BookArt?
@@ -30,6 +31,7 @@ struct ContentView: View {
             ZStack(alignment: .top) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(DeleteAudioDialog(book: $bookPendingAudioDeletion))
                 TopBar(
                     current: place, canRead: listeningBook != nil, isOverCover: openBook != nil,
                     query: $query, isSearchFocused: $isSearchFocused, onGo: go, onImport: { isImporterPresented = true }
@@ -160,6 +162,7 @@ struct ContentView: View {
                     book: book,
                     art: art?.source == book.artSource ? art : nil,
                     onBack: { screen = .library },
+                    onDeleteAudio: { bookPendingAudioDeletion = book },
                     onRemove: { bookPendingRemoval = book }
                 )
                 .id(book.id)
@@ -168,6 +171,7 @@ struct ContentView: View {
                     query: query, heroBook: heroBook, art: art,
                     onOpen: open, onPlay: playOrPause,
                     onImport: { isImporterPresented = true },
+                    onDeleteAudio: { bookPendingAudioDeletion = $0 },
                     onRemove: { bookPendingRemoval = $0 }
                 )
             }
@@ -248,6 +252,32 @@ struct ContentView: View {
             if !failures.isEmpty {
                 libraryStore.importError = failures.joined(separator: "\n")
             }
+        }
+    }
+}
+
+/// Asks before a book's audio goes: it is deleted for good.
+private struct DeleteAudioDialog: ViewModifier {
+    @Environment(LibraryStore.self) private var libraryStore
+    @Environment(PlaybackStore.self) private var playbackStore
+    @Binding var book: Book?
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            "Delete the audio of “\(book?.title ?? "")”?",
+            isPresented: Binding(get: { book != nil }, set: { if !$0 { book = nil } }),
+            titleVisibility: .visible,
+            presenting: book
+        ) { book in
+            Button("Delete Audio", role: .destructive) {
+                if playbackStore.currentBookID == book.id {
+                    playbackStore.unload()
+                }
+                libraryStore.deleteAudio(bookID: book.id)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { book in
+            Text("Frees \(libraryStore.audioSize(book).formatted(.byteCount(style: .file))). The book stays in the library. To listen again, it has to be voiced again.")
         }
     }
 }

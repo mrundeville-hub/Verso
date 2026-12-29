@@ -332,6 +332,48 @@ struct LibraryConversionTests {
         #expect(FileManager.default.fileExists(atPath: sourceURL.path))
     }
 
+    @Test("deleting the audio keeps the book, its cover and its file, and it can be voiced again")
+    func deletesAudioOnly() async throws {
+        let directory = try TemporaryDirectory()
+        let audioRoot = directory.url.appendingPathComponent("Audio")
+        let bookID = UUID()
+        let folder = audioRoot.appendingPathComponent(bookID.uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let audio = folder.appendingPathComponent("1.m4a"), timing = folder.appendingPathComponent("1.json")
+        let cover = folder.appendingPathComponent("cover"), source = directory.url.appendingPathComponent("book.txt")
+        for url in [audio, timing, cover, source] { try Data("12345".utf8).write(to: url) }
+
+        let chapterID = UUID()
+        let store = LibraryStore(
+            books: [Book(
+                id: bookID, title: "Finished", author: "", chapterCount: 1, duration: 60, status: .ready, progress: 1,
+                addedAt: .now, sourcePath: source.path,
+                chapters: [Chapter(
+                    id: chapterID, index: 1, title: "One", text: "Text", status: .ready, audioPath: audio.path,
+                    timingPath: timing.path, audioDuration: 60, resumePosition: 50
+                )],
+                coverPath: cover.path, lastPlayedAt: .now, lastChapterID: chapterID
+            )],
+            persistence: nil,
+            ttsService: FakeTTSService(),
+            audioRootURL: audioRoot
+        )
+        #expect(store.audioSize(store.books[0]) == 5)
+
+        store.deleteAudio(bookID: bookID)
+
+        let files = FileManager.default
+        #expect(!files.fileExists(atPath: audio.path) && !files.fileExists(atPath: timing.path))
+        #expect(files.fileExists(atPath: cover.path) && files.fileExists(atPath: source.path))
+        let book = try #require(store.books.first)
+        #expect(book.status == .imported && book.progress == 0 && book.duration == 0)
+        #expect(store.stage(of: book) == .unvoiced && store.startedBooks.isEmpty)
+        #expect(!store.canDeleteAudio(book))
+
+        await store.convert(bookIDs: [bookID], configuration: .testSystem)?.value
+        #expect(store.books[0].status == .ready && store.books[0].resumeChapter?.resumePosition == nil)
+    }
+
     @Test("command engine substitutes placeholders and keeps the chapter text intact")
     func commandEngineSubstitutesPlaceholders() async throws {
         let directory = try TemporaryDirectory()

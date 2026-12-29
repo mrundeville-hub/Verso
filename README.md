@@ -72,6 +72,7 @@ Preview a voice before you commit a book to it. Books are voiced chapter by chap
 
 - **Formats:** FB2, EPUB and TXT, with covers and chapters.
 - **One player everywhere:** chapters, speed from 0.75× to 2× and a sleep timer that stops after some minutes or at the end of the chapter, on every screen.
+- **Finished a book?** Delete its audio and keep the book: the space comes back, the shelf stays as it was.
 - **Private:** no account and no cloud. Books, audio and stats stay on your Mac, unless you pick the online Edge voices.
 - **Updates:** Verso ▸ Check for Updates… asks GitHub for a newer release and installs it. It never looks on its own.
 

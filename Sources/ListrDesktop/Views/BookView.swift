@@ -11,6 +11,7 @@ struct BookView: View {
     let book: Book
     let art: BookArt?
     let onBack: () -> Void
+    let onDeleteAudio: () -> Void
     let onRemove: () -> Void
 
     @State private var showsContents = false
@@ -35,7 +36,7 @@ struct BookView: View {
                 if isLoaded {
                     reading
                 } else {
-                    BookPage(book: book, onPlay: play, onVoice: voice) { moreMenu }
+                    BookPage(book: book, onPlay: play, onVoice: voice, onDeleteAudio: onDeleteAudio) { moreMenu }
                 }
             }
         }
@@ -128,6 +129,9 @@ struct BookView: View {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
             }
             Divider()
+            if libraryStore.canDeleteAudio(book) {
+                Button("Delete Audio…", role: .destructive, action: onDeleteAudio)
+            }
             Button("Remove from Library…", role: .destructive, action: onRemove)
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium))
@@ -244,6 +248,7 @@ private struct BookPage<More: View>: View {
     let book: Book
     let onPlay: (Chapter) -> Void
     let onVoice: () -> Void
+    let onDeleteAudio: () -> Void
     @ViewBuilder let more: More
 
     @State private var preview = VoicePreviewService()
@@ -303,6 +308,11 @@ private struct BookPage<More: View>: View {
                     }
                     .buttonStyle(.listrPrimaryLarge)
                     Text(chapter.label).font(.listr(13)).foregroundStyle(palette.secondary).lineLimit(1)
+                    if libraryStore.canDeleteAudio(book) {
+                        Button("Delete audio…", action: onDeleteAudio)
+                            .buttonStyle(ListrButtonStyle(kind: .secondary, isLarge: true))
+                            .help("Free the space once you have finished listening. The book stays.")
+                    }
                 }
             }
             switch libraryStore.stage(of: book) {

@@ -14,6 +14,7 @@ struct LibraryView: View {
     let onOpen: (Book) -> Void
     let onPlay: (Book) -> Void
     let onImport: () -> Void
+    let onDeleteAudio: (Book) -> Void
     let onRemove: (Book) -> Void
 
     @AppStorage("library.sort") private var sort = Sort.recent
@@ -152,6 +153,9 @@ struct LibraryView: View {
         Button("Voice") { voice([book]) }
             .disabled(!libraryStore.canConvert(book))
         Divider()
+        if libraryStore.canDeleteAudio(book) {
+            Button("Delete Audio…", role: .destructive) { onDeleteAudio(book) }
+        }
         Button("Remove from Library…", role: .destructive) { onRemove(book) }
     }
 

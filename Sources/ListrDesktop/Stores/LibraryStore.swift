@@ -293,6 +293,37 @@ final class LibraryStore {
     }
 
     /// Removes the book and its generated audio. The imported source file is never touched.
+    /// Not while the book is being voiced or waits for it: new audio would go on arriving.
+    func canDeleteAudio(_ book: Book) -> Bool {
+        convertingBookID != book.id && !conversionQueue.contains(book.id) && book.chapters.contains { $0.audioPath != nil }
+    }
+
+    /// Bytes the book's audio takes on the disk.
+    func audioSize(_ book: Book) -> Int {
+        book.chapters.compactMap(\.audioPath).reduce(0) { total, path in
+            total + ((try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0)
+        }
+    }
+
+    /// Deletes what was voiced and keeps the book, as if it had just been added.
+    func deleteAudio(bookID: Book.ID) {
+        guard let bookIndex = books.firstIndex(where: { $0.id == bookID }), canDeleteAudio(books[bookIndex]) else { return }
+        for index in books[bookIndex].chapters.indices {
+            removeGeneratedFiles(for: books[bookIndex].chapters[index])
+            regenerating.remove(books[bookIndex].chapters[index].id)
+            books[bookIndex].chapters[index].status = .pending
+            books[bookIndex].chapters[index].audioPath = nil
+            books[bookIndex].chapters[index].timingPath = nil
+            books[bookIndex].chapters[index].audioDuration = nil
+            books[bookIndex].chapters[index].resumePosition = nil // times in this audio mean nothing in the next
+            books[bookIndex].chapters[index].lastError = nil
+        }
+        books[bookIndex].lastChapterID = nil
+        books[bookIndex].lastPlayedAt = nil
+        updateDerivedFields(at: bookIndex)
+        saveLibrary()
+    }
+
     func removeBook(id: Book.ID) {
         guard let bookIndex = books.firstIndex(where: { $0.id == id }) else { return }
 
