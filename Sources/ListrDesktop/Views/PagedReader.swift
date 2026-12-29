@@ -6,6 +6,7 @@ import SwiftUI
 // in, so the eye reads each page top to bottom instead of chasing scrolling text.
 struct PagedReader: View {
     @Environment(PlaybackStore.self) private var playbackStore
+    @Environment(\.palette) private var palette
 
     let fontSize: CGFloat
     var margin: CGFloat = 48
@@ -15,7 +16,7 @@ struct PagedReader: View {
     @State private var pages: [NSRange] = []
 
     private var font: NSFont { .listrReading(size: fontSize) }
-    private var lineSpacing: CGFloat { (fontSize * 0.24).rounded() } // ~1.24 line height, set tight like the display type
+    private var lineSpacing: CGFloat { (fontSize * 0.3).rounded() }
 
     var body: some View {
         GeometryReader { geo in
@@ -25,7 +26,7 @@ struct PagedReader: View {
             let index = pageIndex
 
             VStack(spacing: 0) {
-                Text(playbackStore.highlightedPage(pages.indices.contains(index) ? pages[index] : nil, font: font))
+                Text(playbackStore.highlightedPage(pages.indices.contains(index) ? pages[index] : nil, font: font, palette: palette))
                     .lineSpacing(lineSpacing)
                     // No .textSelection: it turns the page into an AppKit text field that is laid
                     // out again on every word, and whose per-word links make each accessibility
@@ -38,13 +39,13 @@ struct PagedReader: View {
                 Text(pages.count > 1 ? "Page \(index + 1) of \(pages.count)" : " ")
                     .font(.listr(11))
                     .monospacedDigit()
-                    .foregroundStyle(ListrTheme.secondary)
+                    .foregroundStyle(palette.faint)
                     .frame(width: width, height: Self.footerHeight, alignment: .leading)
             }
             .padding(.top, margin)
             .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
             .animation(.easeInOut(duration: 0.35), value: index)
-            .task(id: PageLayout(chapter: playbackStore.currentChapterID, width: width, height: height)) {
+            .task(id: PageLayout(chapter: playbackStore.currentChapterID, fontSize: fontSize, width: width, height: height)) {
                 // Re-paginate once a resize settles, not on every frame of it.
                 if !pages.isEmpty { try? await Task.sleep(for: .milliseconds(150)) }
                 guard !Task.isCancelled else { return }
@@ -67,6 +68,7 @@ struct PagedReader: View {
 
 private struct PageLayout: Equatable {
     var chapter: Chapter.ID?
+    var fontSize: CGFloat
     var width: CGFloat
     var height: CGFloat
 }
@@ -116,7 +118,7 @@ enum ReaderPages {
 }
 
 extension NSFont {
-    /// Helvetica Neue, the one face of the brackets language.
+    /// Helvetica Neue, the one face of the app.
     static func listrReading(size: CGFloat) -> NSFont {
         NSFont(name: "HelveticaNeue", size: size) ?? .systemFont(ofSize: size)
     }
@@ -127,17 +129,17 @@ extension NSFont {
 }
 
 extension PlaybackStore {
-    /// One page of the chapter: what was heard fades to the faint grey, what is coming stays
-    /// mid grey, and the sentence being spoken is black inside square brackets. Every word
+    /// One page of the chapter: what was heard fades, what is coming stays a little
+    /// brighter, and the sentence being spoken stands out inside square brackets. Every word
     /// links to its own moment in the audio. `nil` shows the start of the chapter.
-    func highlightedPage(_ page: NSRange?, font: NSFont) -> AttributedString {
+    func highlightedPage(_ page: NSRange?, font: NSFont, palette: BookPalette = .neutral) -> AttributedString {
         let source = currentText as NSString
         let start = NSRange(location: 0, length: min(source.length, 1200))
         // Pages cut for the previous chapter linger until this one is paginated: never read past its text.
         var page = NSIntersectionRange(page ?? start, NSRange(location: 0, length: source.length))
         if page.length == 0 { page = start }
         guard let word = currentWord, word.location < source.length else {
-            return segment(page, of: source, font: font, color: ListrTheme.upcoming)
+            return segment(page, of: source, font: font, color: palette.secondary)
         }
 
         // Cut at the page's end, the sentence may end in the space before the next page's first word.
@@ -146,23 +148,23 @@ extension PlaybackStore {
         )
         guard sentence.length > 0 else {
             let isHeard = word.location >= NSMaxRange(page)
-            return segment(page, of: source, font: font, color: isHeard ? ListrTheme.faint : ListrTheme.upcoming)
+            return segment(page, of: source, font: font, color: isHeard ? palette.faint : palette.secondary)
         }
 
         func bracket(_ mark: String) -> AttributedString {
             var text = AttributedString(mark)
             text.font = Font(font as CTFont)
-            text.foregroundColor = ListrTheme.text
+            text.foregroundColor = palette.text
             return text
         }
 
         let heard = NSRange(location: page.location, length: sentence.location - page.location)
         let coming = NSRange(location: NSMaxRange(sentence), length: NSMaxRange(page) - NSMaxRange(sentence))
-        return segment(heard, of: source, font: font, color: ListrTheme.faint)
+        return segment(heard, of: source, font: font, color: palette.faint)
             + bracket("[")
-            + segment(sentence, of: source, font: font, color: ListrTheme.text)
+            + segment(sentence, of: source, font: font, color: palette.text)
             + bracket("]")
-            + segment(coming, of: source, font: font, color: ListrTheme.upcoming)
+            + segment(coming, of: source, font: font, color: palette.secondary)
     }
 
     private func segment(_ range: NSRange, of source: NSString, font: NSFont, color: Color) -> AttributedString {

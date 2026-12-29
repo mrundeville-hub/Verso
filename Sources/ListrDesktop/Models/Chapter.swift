@@ -20,6 +20,11 @@ struct Chapter: Identifiable, Hashable, Sendable, Codable {
     var lastError: String? = nil
     var resumePosition: TimeInterval? = nil
 
+    /// The title as shown: books that only number their chapters give a bare "1".
+    var label: String {
+        !title.isEmpty && title.allSatisfy(\.isNumber) ? "Chapter \(title)" : title
+    }
+
     var wordCount: Int {
         text.split { $0.isWhitespace || $0.isNewline }.count
     }

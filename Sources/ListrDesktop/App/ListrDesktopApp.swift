@@ -8,8 +8,7 @@ struct ListrDesktopApp: App {
     @State private var overlayStore = OverlayStore()
     @State private var statsStore: ListeningStatsStore
     @State private var overlayWindowController = OverlayWindowController()
-    @AppStorage(PageColumns.notesKey) private var showsNotes = true
-    @AppStorage(PageColumns.sidebarKey) private var showsSidebar = true
+    @FocusedValue(\.isAddingBook) private var isAddingBook
 
     // Wired here and not in a view: playback goes on with the window closed, and so must saving.
     init() {
@@ -63,11 +62,10 @@ struct ListrDesktopApp: App {
                 .fixedSize(horizontal: false, vertical: true) // window hugs the form
         }
         .commands {
-            CommandGroup(after: .sidebar) {
-                Button(showsNotes ? "Hide Notes" : "Show Notes") { showsNotes.toggle() }
-                    .keyboardShortcut("s", modifiers: [.control, .command])
-                Button(showsSidebar ? "Hide Sidebar" : "Show Sidebar") { showsSidebar.toggle() }
-                    .keyboardShortcut("s", modifiers: [.option, .command])
+            CommandGroup(after: .newItem) {
+                Button("Add Book…") { isAddingBook?.wrappedValue = true }
+                    .keyboardShortcut("o")
+                    .disabled(isAddingBook == nil)
             }
             CommandMenu("Reading Overlay") {
                 Button(overlayStore.isPresented ? "Hide Overlay" : "Show Overlay") {

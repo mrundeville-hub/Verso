@@ -55,10 +55,6 @@ final class LibraryStore {
         conversionTask != nil
     }
 
-    var isConvertingSelectedBook: Bool {
-        isConverting && convertingBookID == selectedBookID
-    }
-
     var canConvertSelectedBook: Bool {
         guard let selectedBook else { return false }
         return canConvert(selectedBook)

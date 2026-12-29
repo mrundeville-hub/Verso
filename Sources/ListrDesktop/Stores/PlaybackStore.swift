@@ -60,7 +60,7 @@ final class PlaybackStore {
     @ObservationIgnored private var currentTiming: ChapterTiming?
     @ObservationIgnored private let playerDelegate = PlayerFinishDelegate()
     /// Stopped at the end of the chapter, by the sleep timer or because the next one is not voiced
-    /// yet: [play] goes on to the next one.
+    /// yet: play goes on to the next one.
     @ObservationIgnored private var isWaitingAtChapterEnd = false
 
     init() {
@@ -118,7 +118,7 @@ final class PlaybackStore {
                 player?.prepareToPlay()
                 currentBookID = bookID
                 currentChapterID = chapter.id
-                currentTitle = chapter.title
+                currentTitle = chapter.label
                 currentText = chapter.text
                 duration = player?.duration ?? 0
                 elapsed = min(chapter.resumePosition ?? 0, max(duration - 1, 0))
@@ -364,8 +364,8 @@ final class PlaybackStore {
             var next = chapters[index + 1]
             guard next.isReady else {
                 return .nextNotReady(next.status == .failed
-                    ? "“\(next.title)” could not be voiced. Convert the book again, or press [next chapter] to skip it."
-                    : "“\(next.title)” is not voiced yet. Press [play] once it is.")
+                    ? "“\(next.label)” could not be voiced. Voice the book again, or go on to the next chapter."
+                    : "“\(next.label)” is not voiced yet. Press play once it is.")
             }
             next.resumePosition = nil // read on from its top, also if it was sampled before
             play(bookID: bookID, chapter: next, speed: speed())

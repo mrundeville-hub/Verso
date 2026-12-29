@@ -1,233 +1,223 @@
 import SwiftUI
 
-// Choosing a voice by ear, and the queue of books being voiced. Voices are giant bracketed
-// names grouped by engine; [PREVIEW] picks one and reads a sample sentence with it.
+/// Choosing a voice by ear, and the queue of books being voiced.
 struct VoicingView: View {
     @Environment(ConversionStore.self) private var conversionStore
     @Environment(LibraryStore.self) private var libraryStore
+    @Environment(\.palette) private var palette
 
-    let onLibrary: () -> Void
-    let onReading: (() -> Void)?
-    let onImport: () -> Void
+    let onOpen: (Book) -> Void
 
     @State private var preview = VoicePreviewService()
 
     var body: some View {
-        BracketPage {
-            notes
-        } main: {
-            main
-        } side: {
-            queue
-        }
-        .navigationTitle("Voicing")
-    }
-
-    // MARK: Left
-
-    private var notes: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Verso")
-            Text("Pick a voice by ear.\nIt reads every chapter voiced from now on; finished chapters keep the voice they have.")
-            Text("Click a [name] to choose it.\n[PREVIEW] reads one sentence with it.")
-                .foregroundStyle(ListrTheme.secondary)
-
-            Spacer(minLength: 24)
-
-            HairlineRule().frame(width: 230)
-            Button(action: onImport) {
-                Text("Add a book…").underline()
-            }
-            .buttonStyle(.plain)
-            .disabled(libraryStore.isImporting)
-            Text("Voice folders and command lines\nlive in [Preferences].")
-                .foregroundStyle(ListrTheme.secondary)
-        }
-        .font(.listr(14))
-        .foregroundStyle(ListrTheme.text)
-        .padding(.top, 36)
-    }
-
-    // MARK: Middle: the voices
-
-    private var main: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            BracketNav(current: .voicing, onLibrary: onLibrary, onReading: onReading, onVoicing: {}) {
-                EmptyView()
-            }
-
-            HStack {
-                Text("VOICE").foregroundStyle(ListrTheme.secondary)
-                Spacer()
-                Text(conversionStore.isSelectedEngineReady ? "READY" : "NEEDS SETUP IN [PREFERENCES]")
-                    .foregroundStyle(conversionStore.isSelectedEngineReady ? ListrTheme.secondary : .red)
-            }
-            .font(.listr(11))
-            .padding(.top, 34)
-
+        GeometryReader { geo in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(families, id: \.self) { family in
-                        Text(family.uppercased())
-                            .font(.listr(11))
-                            .foregroundStyle(ListrTheme.secondary)
-                            .padding(.top, 22)
-                            .padding(.bottom, 2)
-                        ForEach(conversionStore.voiceOptions.filter { $0.family == family }) { option in
-                            VoiceRow(
-                                option: option,
-                                isSelected: option.choice == conversionStore.voiceChoice,
-                                isPreviewing: preview.isRunning && option.choice == conversionStore.voiceChoice,
-                                onSelect: { conversionStore.select(option.choice) },
-                                onPreview: {
-                                    conversionStore.select(option.choice)
-                                    Task { await preview.play(configuration: conversionStore.activeConfiguration) }
-                                }
-                            )
-                            .disabled(preview.isRunning)
-                        }
-                    }
+                HStack(alignment: .top, spacing: min(max(geo.size.width * 0.05, 24), 64)) {
+                    voices.frame(maxWidth: 620, alignment: .leading)
+                    queue.frame(width: min(max(geo.size.width * 0.3, 210), 300), alignment: .leading)
                 }
-            }
-            .scrollIndicators(.never)
-
-            if let error = preview.errorMessage {
-                Text(error)
-                    .font(.listr(11))
-                    .foregroundStyle(.red)
-                    .lineLimit(3)
-                    .textSelection(.enabled)
-                    .padding(.top, 8)
+                .padding(.horizontal, 28)
+                .padding(.top, TopBar.height + 24)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    private var families: [String] {
-        conversionStore.voiceOptions.reduce(into: []) { if !$0.contains($1.family) { $0.append($1.family) } }
+    // MARK: The voices
+
+    private var voices: some View {
+        let options = conversionStore.voiceOptions
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("Voices")
+                .font(.listr(34, .bold))
+                .tracking(-1)
+                .foregroundStyle(palette.text)
+                .accessibilityAddTraits(.isHeader)
+            Text("The chosen voice reads every chapter voiced from now on.")
+                .font(.listr(14))
+                .foregroundStyle(palette.secondary)
+                .padding(.top, 8)
+            if let problem {
+                Text(problem)
+                    .font(.listr(13))
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .padding(.top, 12)
+            }
+            group("On this Mac", options.filter { !$0.isOnline })
+            group("Online", options.filter(\.isOnline))
+            SettingsLink { Text("Voice settings…") }
+                .buttonStyle(.listrSecondary)
+                .padding(.top, 20)
+        }
     }
 
-    // MARK: Right: the queue
+    private var problem: String? {
+        preview.errorMessage ?? (conversionStore.isSelectedEngineReady ? nil : "This voice is not set up yet. Finish it in Voice settings.")
+    }
+
+    @ViewBuilder private func group(_ title: String, _ options: [VoiceOption]) -> some View {
+        if !options.isEmpty {
+            SectionTitle(title).padding(.top, 26).padding(.bottom, 6)
+            ForEach(options) { option in
+                let isSelected = option.choice == conversionStore.voiceChoice
+                VoiceRow(option: option, isSelected: isSelected, isPreparing: preview.isRunning && isSelected) {
+                    conversionStore.select(option.choice)
+                } onPreview: {
+                    conversionStore.select(option.choice)
+                    Task { await preview.play(configuration: conversionStore.activeConfiguration) }
+                }
+                .disabled(preview.isRunning)
+            }
+        }
+    }
+
+    // MARK: The queue
 
     private var queue: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            BracketHeading(title: "Now voicing")
-                .padding(.top, 36)
-
+        let waiting = libraryStore.conversionQueue.compactMap { id in libraryStore.books.first { $0.id == id } }
+        return VStack(alignment: .leading, spacing: 0) {
+            SectionTitle("Voicing now").padding(.top, 14).padding(.bottom, 12)
             if let book = libraryStore.books.first(where: { $0.id == libraryStore.convertingBookID }) {
-                NowVoicing(book: book)
-                    .padding(.top, 18)
+                VoicingNow(book: book) { onOpen(book) }
             } else {
-                Text("Nothing is being voiced.\nOpen a book and choose [convert to audio].")
-                    .font(.listr(14))
-                    .foregroundStyle(ListrTheme.secondary)
-                    .padding(.top, 12)
+                Text("Nothing. Open a book from the library and choose Voice this book.")
+                    .font(.listr(13))
+                    .foregroundStyle(palette.secondary)
             }
-
-            HairlineRule().padding(.vertical, 28)
-
-            BracketHeading(title: "Waiting")
-            let waiting = libraryStore.conversionQueue.compactMap { id in libraryStore.books.first { $0.id == id } }
-            if waiting.isEmpty {
-                Text("The queue is empty.")
-                    .font(.listr(14))
-                    .foregroundStyle(ListrTheme.secondary)
-                    .padding(.top, 12)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(waiting) { book in
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(book.title).foregroundStyle(ListrTheme.text)
-                                Text(book.author).foregroundStyle(ListrTheme.secondary)
+            if !waiting.isEmpty {
+                SectionTitle("Next").padding(.top, 28).padding(.bottom, 8)
+                LazyVStack(spacing: 2) {
+                    ForEach(waiting) { book in
+                        Button { onOpen(book) } label: {
+                            HStack(spacing: 10) {
+                                ListrCover(seed: book.title, imagePath: book.coverPath, cornerRadius: 2)
+                                    .frame(width: 32, height: 48)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(book.title).font(.listr(14, .medium)).foregroundStyle(palette.text)
+                                    Text("\(book.chapters.count) chapters").font(.listr(12)).foregroundStyle(palette.secondary)
+                                }
+                                .lineLimit(1)
+                                Spacer(minLength: 0)
                             }
-                            .font(.listr(14))
+                            .padding(.vertical, 5)
                         }
+                        .buttonStyle(ListrRowStyle())
                     }
                 }
-                .scrollIndicators(.never)
-                .padding(.top, 12)
+                .padding(.horizontal, -10)
             }
-
-            Spacer(minLength: 20)
-            PreferencesLink()
         }
+    }
+}
+
+struct SectionTitle: View {
+    @Environment(\.palette) private var palette
+    private let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.listr(14, .medium))
+            .foregroundStyle(palette.text)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A round button that reads one sentence with a voice.
+struct SampleButton: View {
+    @Environment(\.palette) private var palette
+    let voice: String
+    let isPreparing: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if isPreparing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "speaker.wave.2.fill").font(.system(size: 13)).foregroundStyle(palette.text)
+                }
+            }
+            .frame(width: 36, height: 36)
+            .background(palette.hover, in: Circle())
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Listen to a sample of \(voice)")
+        .accessibilityLabel(isPreparing ? "Preparing a sample of \(voice)" : "Listen to a sample of \(voice)")
     }
 }
 
 private struct VoiceRow: View {
+    @Environment(\.palette) private var palette
+
     let option: VoiceOption
     let isSelected: Bool
-    let isPreviewing: Bool
+    let isPreparing: Bool
     let onSelect: () -> Void
     let onPreview: () -> Void
 
-    @State private var isHovered = false
-
     var body: some View {
-        HStack(alignment: .center, spacing: 20) {
-            Button(action: onSelect) {
-                Text("[\(option.name.lowercased())]")
-                    .font(.listr(56))
-                    .foregroundStyle(isSelected || isHovered ? ListrTheme.text : ListrTheme.faint)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .contentShape(Rectangle())
+        // The sample button lies on the row, not in it: a button inside a button never gets the click.
+        Button(action: onSelect) {
+            HStack(spacing: 12) {
+                Color.clear.frame(width: 36, height: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.name).font(.listr(14, .medium)).foregroundStyle(palette.text)
+                    Text(option.detail).font(.listr(12)).foregroundStyle(palette.secondary)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18))
+                    .foregroundStyle(isSelected ? palette.text : palette.faint)
             }
-            .buttonStyle(.plain)
-            .onHover { isHovered = $0 }
-            .accessibilityLabel(option.name)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-
-            Spacer(minLength: 0)
-
-            Button(isPreviewing ? "PREPARING…" : "PREVIEW", action: onPreview)
-                .buttonStyle(BracketButtonStyle(size: 11, isCurrent: isPreviewing))
-                .fixedSize()
+            .frame(height: 56)
         }
-        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .buttonStyle(ListrRowStyle())
+        .accessibilityLabel("\(option.name), \(option.detail)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .overlay(alignment: .leading) {
+            SampleButton(voice: option.name, isPreparing: isPreparing, action: onPreview).padding(.leading, 10)
+        }
+        .padding(.horizontal, -10)
     }
 }
 
-// The book being voiced: its cover, which chapter, a bar, and [STOP].
-private struct NowVoicing: View {
+private struct VoicingNow: View {
     @Environment(LibraryStore.self) private var libraryStore
+    @Environment(\.palette) private var palette
 
     let book: Book
+    let onOpen: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 16) {
-                ListrCover(seed: book.title, imagePath: book.coverPath, cornerRadius: 0)
-                    .frame(width: 124, height: 166)
-                VStack(alignment: .leading, spacing: 4) {
-                    if let chapter = book.chapters.first(where: { $0.status == .converting }) {
-                        Text(chapter.title).lineLimit(2)
-                    }
-                    Text("\(ready) of \(book.chapters.count) chapters").monospacedDigit()
-                    Spacer()
-                    Button("STOP") { libraryStore.cancelConversion() }
-                        .buttonStyle(BracketButtonStyle(size: 11, isCurrent: true))
-                        .help("Stop voicing and clear the queue. Finished chapters are kept.")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                ListrCover(seed: book.title, imagePath: book.coverPath)
+                    .frame(width: 64, height: 96)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(book.title).font(.listr(14, .medium)).foregroundStyle(palette.text).lineLimit(3)
+                    Text("\(libraryStore.voicedCount(book)) of \(book.chapters.count) chapters")
+                        .font(.listr(12))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.secondary)
                 }
-                .font(.listr(11))
-                .foregroundStyle(ListrTheme.secondary)
-                .frame(height: 166)
             }
-            Text(book.title)
-                .font(.listr(14))
-                .foregroundStyle(ListrTheme.text)
-                .padding(.top, 12)
-            Text(book.author)
-                .font(.listr(14))
-                .foregroundStyle(ListrTheme.secondary)
-            LineSlider(label: "Voiced", value: .constant(book.progress), showsKnob: false)
-                .disabled(true)
-                .padding(.top, 12)
-            Text("You can listen to finished chapters meanwhile.")
-                .font(.listr(11))
-                .foregroundStyle(ListrTheme.secondary)
+            ProgressLine(value: book.progress)
+            HStack(spacing: 8) {
+                Button(book.resumeChapter == nil ? "Open" : "Listen", action: onOpen)
+                    .buttonStyle(.listrPrimary)
+                Button("Stop") { libraryStore.cancelConversion() }
+                    .buttonStyle(.listrSecondary)
+                    .help("Stop voicing and clear the queue. Finished chapters are kept.")
+            }
+            .padding(.top, 4)
         }
     }
-
-    private var ready: Int { libraryStore.voicedCount(book) }
 }

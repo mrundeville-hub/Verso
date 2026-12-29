@@ -25,12 +25,6 @@ struct Book: Identifiable, Hashable, Sendable, Codable {
     /// The chapter listened to last, so going back to an earlier one is remembered.
     var lastChapterID: Chapter.ID? = nil
 
-    var durationLabel: String {
-        let hours = Int(duration) / 3600
-        let minutes = (Int(duration) % 3600) / 60
-        return hours > 0 ? "\(hours)h \(minutes)m" : "\(minutes)m"
-    }
-
     var playableChapters: [Chapter] {
         chapters.filter(\.isReady)
     }
@@ -41,6 +35,15 @@ struct Book: Identifiable, Hashable, Sendable, Codable {
         let playable = playableChapters
         return playable.first { $0.id == lastChapterID }
             ?? playable.last { ($0.resumePosition ?? 0) > 0 } ?? playable.first
+    }
+
+    /// What is left from the place listened to last to the end of what is voiced. Nil before any listening.
+    var timeLeft: TimeInterval? {
+        guard lastPlayedAt != nil || chapters.contains(where: { ($0.resumePosition ?? 0) > 0 }) else { return nil }
+        let playable = playableChapters
+        guard let current = resumeChapter, let index = playable.firstIndex(where: { $0.id == current.id }) else { return nil }
+        let ahead = playable[index...].reduce(0) { $0 + ($1.audioDuration ?? 0) }
+        return max(ahead - (current.resumePosition ?? 0), 0)
     }
 
     func chapter(after chapterID: Chapter.ID) -> Chapter? {

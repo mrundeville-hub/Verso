@@ -1,83 +1,50 @@
 import SwiftUI
 
-// Colors and type live in Brackets.swift; this namespace holds them.
-enum ListrTheme {}
-
-// A book's cover: its own picture when the file had one, else an iridescent blur whose hues
-// are fixed by the book title.
+// A book's cover: its own picture when the file had one, else a blur whose hues are fixed by
+// the book title.
 struct ListrCover: View {
     let seed: String
     var imagePath: String? = nil
-    var cornerRadius: CGFloat = 6
+    var cornerRadius: CGFloat = 4
 
     var body: some View {
-        Group {
-            if let image = CoverImages.image(at: imagePath) {
-                // Fills whatever frame the caller gives, cropping the overflow.
-                Color.clear.overlay {
+        // Fills whatever frame the caller gives, cropping the overflow.
+        Color.clear
+            .overlay {
+                if let image = CoverImages.image(seed: seed, path: imagePath) {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
                 }
-            } else {
-                generated
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .accessibilityHidden(true)
-    }
-
-    private var generated: some View {
-        // Stable across launches (String.hashValue is reseeded per process).
-        let hash = seed.unicodeScalars.reduce(7) { ($0 &* 31 &+ Int($1.value)) % 3600 }
-        let hue = Double(hash % 360) / 360
-
-        return GeometryReader { geo in
-            let side = max(geo.size.width, geo.size.height)
-            ZStack {
-                Circle()
-                    .fill(Color(hue: (hue + 0.10).truncatingRemainder(dividingBy: 1), saturation: 0.40, brightness: 1))
-                    .frame(width: side * 0.9)
-                    .offset(x: -side * 0.22, y: side * 0.28)
-                Circle()
-                    .fill(Color(hue: (hue + 0.85).truncatingRemainder(dividingBy: 1), saturation: 0.36, brightness: 1))
-                    .frame(width: side * 0.7)
-                    .offset(x: side * 0.28, y: -side * 0.20)
-                Circle()
-                    .fill(.white.opacity(0.85))
-                    .frame(width: side * 0.35)
-                    .offset(x: side * 0.05, y: side * 0.02)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay {
+                // Holds the edge of a white cover on a light page.
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(.black.opacity(0.18), lineWidth: 0.5)
             }
-            .blur(radius: side * 0.14)
-            .frame(width: geo.size.width, height: geo.size.height)
-            .background(Color(hue: hue, saturation: 0.10, brightness: 0.97)) // unblurred, so the edge stays crisp
-        }
-        .drawingGroup() // three big blurs: flatten them once instead of per frame (grid hover, Cover Flow)
+            .accessibilityHidden(true)
     }
 }
 
-/// Cover files decoded once, at thumbnail size: a library can hold hundreds of them.
+/// Covers decoded once, at thumbnail size: a library can hold hundreds of them.
 @MainActor
-private enum CoverImages {
+enum CoverImages {
     private static let cache = NSCache<NSString, NSImage>()
 
-    static func image(at path: String?) -> NSImage? {
-        guard let path else { return nil }
-        if let cached = cache.object(forKey: path as NSString) { return cached }
-
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 640
-        ]
-        guard
-            let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
-            let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        else { return nil }
-
-        let image = NSImage(cgImage: thumbnail, size: .zero)
-        cache.setObject(image, forKey: path as NSString)
+    static func image(seed: String, path: String?) -> NSImage? {
+        let key = (path ?? "title:" + seed) as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let picture = CoverFile.image(at: path, maxPixels: 640) ?? CoverFile.generated(title: seed) else { return nil }
+        let image = NSImage(cgImage: picture, size: .zero)
+        cache.setObject(image, forKey: key)
         return image
+    }
+
+    /// Width over height, so that a cover standing on its own is shown whole.
+    static func aspectRatio(seed: String, path: String?) -> CGFloat {
+        guard let size = image(seed: seed, path: path)?.size, size.height > 0 else { return 2 / 3 }
+        return min(max(size.width / size.height, 0.5), 1.1)
     }
 }
 

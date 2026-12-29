@@ -13,21 +13,23 @@ enum VoiceChoice: Hashable {
 struct VoiceOption: Identifiable, Hashable {
     let choice: VoiceChoice
     let name: String
-    /// The group it is listed under, e.g. "Silero v5 — offline, best Russian".
-    let family: String
+    /// One line under the name: the engine and what to expect of it.
+    let detail: String
+    /// Sends the text of the book to a server.
+    var isOnline = false
 
     var id: VoiceChoice { choice }
 }
 
 extension ConversionStore {
     var voiceOptions: [VoiceOption] {
-        installedPiperVoices.map { VoiceOption(choice: .piper($0.id), name: Self.speakerName($0.name), family: "Piper — offline, fast") }
+        installedPiperVoices.map { VoiceOption(choice: .piper($0.id), name: Self.speakerName($0.name), detail: "Piper, fast") }
             + CommandPreset.groups.flatMap { group in
-                group.presets.map { VoiceOption(choice: .preset($0.id), name: $0.name, family: group.title) }
+                group.presets.map { VoiceOption(choice: .preset($0.id), name: $0.name, detail: group.detail, isOnline: group.isOnline) }
             }
             + [
-                VoiceOption(choice: .system, name: "macOS voice", family: "Other"),
-                VoiceOption(choice: .custom, name: "Custom command", family: "Other")
+                VoiceOption(choice: .system, name: "macOS voice", detail: "Built in, chosen in Settings"),
+                VoiceOption(choice: .custom, name: "Custom command", detail: "Your own program, set up in Settings")
             ]
     }
 
@@ -90,6 +92,9 @@ struct CommandPreset: Identifiable {
 
     struct Group {
         let title: String
+        /// Said under each voice of the group.
+        let detail: String
+        var isOnline = false
         let presets: [CommandPreset]
     }
 
@@ -127,15 +132,18 @@ struct CommandPreset: Identifiable {
     ])
 
     static let groups: [Group] = [
-        Group(title: "Silero v5 — offline, best Russian", presets: silero),
+        Group(title: "Silero v5 — offline, best Russian", detail: "Silero, best at Russian", presets: silero),
         Group(
             title: "Qwen3-TTS — offline, most natural, slow",
+            detail: "Qwen3, most natural, slow",
             presets: local(venv: "mlx-venv", script: "qwen_tts.py", voices: [
                 ("serena", "Serena"), ("vivian", "Vivian"), ("ryan", "Ryan"), ("aiden", "Aiden")
             ])
         ),
         Group(
             title: "edge-tts — online",
+            detail: "Edge, sends the book’s text to Microsoft",
+            isOnline: true,
             presets: [edge("ru-RU-SvetlanaNeural", "Svetlana"), edge("ru-RU-DmitryNeural", "Dmitry")]
         )
     ].filter { !$0.presets.isEmpty }
